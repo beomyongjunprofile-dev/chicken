@@ -265,7 +265,15 @@ function checksum(a) {
   return s;
 }
 
-function buildTTF(samples, family = 'Chicken Hand') {
+// 영어는 기준선(칸의 72%)에 맞추고 글자 폭만큼만 차지한다.
+function latinGlyph(strokes) {
+  const [x0, , x1] = bbox(strokes);
+  const moved = strokes.map(s => s.map(([x, y, p]) => [(10 + (x - x0) * 1200) / 900, (830 - (0.72 - y) * 1200) / 960, p]));
+  return { glyph:simpleGlyph(outlines(moved)), width:Math.round((x1 - x0) * 1200) + 120 };
+}
+
+// samples: 조합에 쓰는 한글, extras: 쓴 모양 그대로 넣는 글자 [{ch, strokes, latin}]
+function buildTTF(samples, family = 'Chicken Hand', extras = []) {
   const lib = buildLibrary(samples);
   const notdef = simpleGlyph([
     [[100,0],[100,700],[900,700],[900,0]], [[150,50],[850,50],[850,650],[150,650]]]);
@@ -274,6 +282,11 @@ function buildTTF(samples, family = 'Chicken Hand') {
   const map = [[0x20, 1]];
   const cache = new Map();
   let count = 0;
+  for (const e of [...extras].sort((a, b) => a.ch.codePointAt(0) - b.ch.codePointAt(0))) {
+    const made = e.latin ? latinGlyph(e.strokes) : { glyph:simpleGlyph(outlines(e.strokes)), width:1000 };
+    map.push([e.ch.codePointAt(0), glyphs.push(made.glyph) - 1]);
+    adv.push(made.width);
+  }
   for (let cp = 0xAC00; cp <= 0xD7A3; cp++) {
     const ids = [];
     for (const p of decompose(String.fromCodePoint(cp))) {
@@ -307,7 +320,7 @@ function buildTTF(samples, family = 'Chicken Hand') {
   all.forEach(v => head.u16(v));
   head.u16(0).u16(8).u16(2).u16(1).u16(0);
 
-  const hhea = new Bytes().u32(0x00010000).u16(asc).u16(desc).u16(0).u16(1000).u16(all[0]).u16(0).u16(all[2])
+  const hhea = new Bytes().u32(0x00010000).u16(asc).u16(desc).u16(0).u16(adv.reduce((a, b) => Math.max(a, b), 0)).u16(all[0]).u16(0).u16(all[2])
     .u16(1).u16(0).u16(0).u32(0).u32(0).u16(0).u16(glyphs.length);
 
   const simple = glyphs.filter(g => !g.composite), comps = glyphs.filter(g => g.composite);
