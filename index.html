@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>오늘의 치킨</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { --bg:#faf8f4; --card:#fff; --ink:#1d1b18; --sub:#6f6a62; --line:#e4dfd6; --accent:#2f5d50; --warn:#b3402a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161513; --card:#201f1c; --ink:#f1ede6; --sub:#a39d93; --line:#36332e; --accent:#7fc4ad; --warn:#ff8f76; } }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif;
+         -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  main { max-width:1100px; margin:0 auto; padding:16px; display:grid; gap:16px; grid-template-columns:1fr; }
+  @media (min-width:900px) { main { grid-template-columns:minmax(0,520px) minmax(0,1fr); align-items:start; } header { grid-column:1/-1; } }
+  h1 { margin:0; font-size:22px; } h2 { margin:0 0 8px; font-size:17px; }
+  header p, .sub { margin:4px 0 0; color:var(--sub); font-size:14px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  .prompt { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+  .prompt b { font-size:44px; line-height:1.1; }
+  #pad { width:100%; max-width:min(100%, 62vh); aspect-ratio:1; display:block; margin:8px auto; background:var(--card);
+         border:2px solid var(--line); border-radius:12px; touch-action:none; cursor:crosshair; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button { font:inherit; color:var(--ink); background:transparent; border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-height:44px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--bg); font-weight:600; }
+  button:disabled { opacity:.4; cursor:default; }
+  #msg { min-height:1.5em; margin:8px 0 0; font-size:14px; } #msg.warn { color:var(--warn); }
+  progress { width:100%; accent-color:var(--accent); }
+  textarea { width:100%; min-height:72px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px; -webkit-user-select:text; user-select:text; }
+  #preview { min-height:180px; margin:10px 0; font-size:52px; line-height:1.45; white-space:pre-wrap; word-break:keep-all; overflow-wrap:anywhere; }
+  #chips { display:flex; flex-wrap:wrap; gap:4px; margin-top:8px; }
+  #chips button { padding:4px 0; min-height:36px; width:36px; }
+  #chips button.done { border-color:var(--accent); color:var(--accent); font-weight:700; }
+  #chips button.now { outline:2px solid var(--ink); }
+  #split { width:96px; height:96px; border:1px solid var(--line); border-radius:8px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>오늘의 치킨</h1>
+    <p>칸 안에 제시된 글자를 <b>정해진 획순(초성 → 중성 → 종성)</b>으로, 획을 떼어 가며 쓰세요. 몇 글자만 써도 오른쪽(아래)에서 결과를 볼 수 있어요.</p>
+  </header>
+
+  <section>
+    <div class="prompt"><b id="ch"></b><span class="sub" id="count"></span></div>
+    <canvas id="pad" aria-label="글자 쓰기 칸"></canvas>
+    <div class="row">
+      <button id="undo">한 획 취소</button>
+      <button id="clear">지우기</button>
+      <button id="skip">건너뛰기</button>
+      <button id="next" class="primary">저장하고 다음</button>
+    </div>
+    <p id="msg" role="status"></p>
+    <div class="row" id="splitBox" hidden><canvas id="split" width="192" height="192"></canvas>
+      <span class="sub">방금 글자의 분리 결과<br>파랑=초성, 초록=중성, 주황=종성<br>틀렸으면 그 글자를 눌러 다시 쓰세요.</span></div>
+  </section>
+
+  <section>
+    <h2>내 폰트로 써 보기</h2>
+    <textarea id="text" aria-label="미리보기 문장">오늘은 치킨 먹는 날
+한글 마음 달빛 아래</textarea>
+    <div id="preview"></div>
+    <div class="row">
+      <button id="save" class="primary" disabled>TTF 파일 저장</button>
+      <span class="sub" id="status">글자를 쓰면 폰트가 만들어져요.</span>
+    </div>
+  </section>
+
+  <section style="grid-column:1/-1">
+    <h2>쓸 글자</h2>
+    <progress id="bar" value="0" aria-label="진행률"></progress>
+    <div id="chips"></div>
+    <div class="row" style="margin-top:10px"><button id="reset">처음부터 다시</button><span class="sub">쓴 글씨는 이 기기의 브라우저에만 저장돼요.</span></div>
+  </section>
+</main>
+
+<script src="core.js"></script>
+<script>
+'use strict';
+const T = window.Chicken, $ = id => document.getElementById(id);
+const KEY = 'chicken-v1';
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
+let index = Math.max(0, T.PROMPTS.findIndex(c => !saved[c]));
+let strokes = [], current = null, penSeen = false, font = null, fontBytes = null, serial = 0;
+
+const pad = $('pad'), ctx = pad.getContext('2d');
+
+function say(text, warn) { $('msg').textContent = text; $('msg').className = warn ? 'warn' : ''; }
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+function drawStroke(g, s, size, color) {
+  g.strokeStyle = g.fillStyle = color; g.lineCap = g.lineJoin = 'round';
+  const w = p => size * 0.0533 * (0.75 + 0.5 * p);
+  if (s.length === 1) { g.beginPath(); g.arc(s[0][0] * size, s[0][1] * size, w(s[0][2]) / 2, 0, 7); g.fill(); return; }
+  for (let i = 1; i < s.length; i++) {
+    g.lineWidth = w(s[i][2]); g.beginPath();
+    g.moveTo(s[i-1][0] * size, s[i-1][1] * size); g.lineTo(s[i][0] * size, s[i][1] * size); g.stroke();
+  }
+}
+
+function redraw() {
+  const size = pad.width;
+  ctx.clearRect(0, 0, size, size);
+  ctx.strokeStyle = css('--line'); ctx.lineWidth = 2; ctx.setLineDash([10, 10]);
+  ctx.beginPath();
+  ctx.moveTo(size / 2, 0); ctx.lineTo(size / 2, size); ctx.moveTo(0, size / 2); ctx.lineTo(size, size / 2);
+  ctx.stroke(); ctx.setLineDash([]);
+  for (const s of strokes) drawStroke(ctx, s, size, css('--ink'));
+  const ch = T.PROMPTS[index];
+  const need = T.decompose(ch).reduce((a, p) => a + T.strokeOptions(p.jamo)[0], 0);
+  $('count').textContent = `획 ${strokes.length} / ${need}`;
+}
+
+function resize() {
+  const w = Math.round(pad.clientWidth * (window.devicePixelRatio || 1));
+  if (w && w !== pad.width) pad.width = pad.height = w;
+  redraw();
+}
+
+function point(e) {
+  const r = pad.getBoundingClientRect();
+  const clamp = v => Math.min(1, Math.max(0, Math.round(v * 10000) / 10000));
+  const p = e.pointerType === 'pen' && e.pressure > 0 ? Math.round(e.pressure * 100) / 100 : 0.5;
+  return [clamp((e.clientX - r.left - pad.clientLeft) / pad.clientWidth), clamp((e.clientY - r.top - pad.clientTop) / pad.clientHeight), p];
+}
+
+pad.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'pen') penSeen = true;
+  if (penSeen && e.pointerType === 'touch') return;   // 손바닥 무시
+  if (current || e.button > 0) return;
+  e.preventDefault();
+  try { pad.setPointerCapture(e.pointerId); } catch (err) {}
+  current = { id:e.pointerId, s:[point(e)] };
+  strokes.push(current.s); say(''); redraw();
+});
+pad.addEventListener('pointermove', e => {
+  if (!current || e.pointerId !== current.id) return;
+  const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  for (const ev of list.length ? list : [e]) {
+    const p = point(ev), last = current.s[current.s.length - 1];
+    if (Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.004) current.s.push(p);
+  }
+  redraw();
+});
+for (const type of ['pointerup', 'pointercancel']) pad.addEventListener(type, e => { if (current && e.pointerId === current.id) current = null; });
+// iPad의 Scribble·스크롤이 획을 가로채지 않게 한다.
+for (const type of ['touchstart', 'touchmove']) pad.addEventListener(type, e => e.preventDefault(), { passive:false });
+
+function chips() {
+  $('chips').replaceChildren(...T.PROMPTS.map((c, i) => {
+    const b = document.createElement('button');
+    b.textContent = c;
+    b.className = (saved[c] ? 'done ' : '') + (i === index ? 'now' : '');
+    b.onclick = () => go(i);
+    return b;
+  }));
+  const done = T.PROMPTS.filter(c => saved[c]).length;
+  $('bar').max = T.PROMPTS.length; $('bar').value = done;
+}
+
+function go(i) {
+  index = (i + T.PROMPTS.length) % T.PROMPTS.length;
+  strokes = []; current = null;
+  $('ch').textContent = T.PROMPTS[index];
+  chips(); redraw();
+}
+
+function showSplit(units) {
+  const g = $('split').getContext('2d');
+  g.clearRect(0, 0, 192, 192);
+  const color = { cho:'#3b7dd8', jung:'#2a9d62', jong:'#e0782f' };
+  for (const u of units) for (const s of u.strokes) drawStroke(g, s, 192, color[u.role]);
+  $('splitBox').hidden = false;
+}
+
+function persist() {
+  try { localStorage.setItem(KEY, JSON.stringify(saved)); }
+  catch (e) { say('이 브라우저에는 저장할 수 없어요. 창을 닫으면 사라집니다.', true); }
+}
+
+$('next').onclick = () => {
+  const ch = T.PROMPTS[index];
+  if (!strokes.length) return say('먼저 글자를 써 주세요.', true);
+  const seg = T.segment(ch, strokes);
+  if (!seg.ok) return say(`획수가 달라요. ${seg.got}획을 썼는데 '${ch}'는 보통 ${seg.expected}획이에요. 지우고 획을 떼어 다시 써 주세요.`, true);
+  saved[ch] = strokes;
+  persist(); showSplit(seg.units); say(`'${ch}' 저장했어요.`);
+  const nextAt = T.PROMPTS.findIndex((c, i) => i > index && !saved[c]);
+  go(nextAt >= 0 ? nextAt : index + 1);
+  rebuild();
+};
+$('undo').onclick = () => { strokes.pop(); say(''); redraw(); };
+$('clear').onclick = () => { strokes = []; say(''); redraw(); };
+$('skip').onclick = () => { say(''); go(index + 1); };
+
+let armed = 0;
+$('reset').onclick = () => {
+  if (Date.now() - armed > 4000) { armed = Date.now(); $('reset').textContent = '한 번 더 누르면 모두 지워요'; setTimeout(() => $('reset').textContent = '처음부터 다시', 4000); return; }
+  armed = 0; saved = {}; persist(); $('reset').textContent = '처음부터 다시'; $('splitBox').hidden = true; say(''); go(0); rebuild();
+};
+
+// 미리보기는 실제로 만든 TTF를 불러와 그린다.
+function renderPreview() {
+  const nodes = [];
+  for (const c of $('text').value) {
+    const span = document.createElement('span');
+    span.textContent = c;
+    if (/[가-힣]/.test(c) && !(font && T.compose(font.lib, c))) span.style.opacity = '.2';
+    nodes.push(span);
+  }
+  $('preview').replaceChildren(...nodes);
+  $('preview').style.fontFamily = font ? `"${font.family}", sans-serif` : '';
+}
+
+async function rebuild() {
+  const mine = ++serial;
+  const samples = Object.entries(saved).map(([ch, s]) => ({ ch, strokes:s }));
+  if (!samples.length) { font = null; fontBytes = null; $('save').disabled = true; $('status').textContent = '글자를 쓰면 폰트가 만들어져요.'; return renderPreview(); }
+  const built = T.buildTTF(samples);
+  const family = 'ChickenPreview' + mine;
+  const face = new FontFace(family, built.bytes.slice().buffer);
+  try { await face.load(); } catch (e) { $('status').textContent = '폰트를 불러오지 못했어요: ' + e.message; return; }
+  if (mine !== serial) return;
+  if (font) document.fonts.delete(font.face);
+  document.fonts.add(face);
+  font = { face, family, lib:T.buildLibrary(samples) };
+  fontBytes = built.bytes;
+  $('save').disabled = !built.syllables;
+  $('status').textContent = `${samples.length}자를 써서 ${built.syllables.toLocaleString()}자를 만들 수 있어요. 흐린 글자는 재료가 부족해요.`;
+  renderPreview();
+}
+$('text').oninput = renderPreview;
+
+const downloads = window.claude?.use ? window.claude.use('downloads') : null;
+$('save').onclick = async () => {
+  if (!fontBytes) return;
+  const filename = 'chicken.ttf';
+  if (downloads) {
+    const api = await downloads;
+    if (!api) return void ($('status').textContent = '이 화면에서는 파일을 저장할 수 없어요.');
+    try { await api.save({ filename, data:new Blob([fontBytes]) }); $('status').textContent = '저장했어요.'; }
+    catch (e) { $('status').textContent = e.code === 'declined' ? '저장을 취소했어요.' : '저장하지 못했어요 (' + e.code + ')'; }
+  } else {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([fontBytes], { type:'font/ttf' })); a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+};
+
+new ResizeObserver(resize).observe(pad);
+go(index); rebuild();
+</script>
+</body>
+</html>
