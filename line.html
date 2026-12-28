@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>오늘의 치킨</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="app.css">
+<style>
+  canvas.pad { width:min(100%, 1100px); aspect-ratio:5/2; background:var(--card); }
+  #sentence { font-size:30px; }
+</style>
+</head>
+<body>
+<a class="home" href="./">← 처음</a>
+<main>
+  <div class="row" id="guides"><button data-guide="line">밑줄</button><button data-guide="start">시작점만</button><button data-guide="none">백지</button></div>
+  <p class="sub">아래 문장을 한 줄로, 글자 사이를 조금씩 띄워 쓰세요</p>
+  <p id="sentence"></p>
+  <canvas class="pad" id="pad" aria-label="한 줄 쓰기 칸"></canvas>
+  <div id="feedback" role="status"></div>
+  <div class="row">
+    <button id="undo">한 획 취소</button>
+    <button id="clear">다시 쓰기</button>
+    <button id="check" class="primary">확인</button>
+    <button id="next">다른 문장</button>
+  </div>
+</main>
+<script src="common.js"></script>
+<script src="line.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const SENTENCES = ['오늘도 천천히 한 줄', '바람이 좋은 아침이다', '별 하나에 추억 하나', '따뜻한 차를 마셨다', '내일은 더 반듯하게'];
+let at = 0, guide = 'line', strokes = [], result = null;
+const pad = $('pad'), ctx = pad.getContext('2d');
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+function redraw() {
+  const n = pad.width, h = pad.height;
+  ctx.clearRect(0, 0, n, h);
+  ctx.save(); ctx.strokeStyle = ctx.fillStyle = css('--line'); ctx.lineWidth = 3;
+  if (guide === 'line') { ctx.beginPath(); ctx.moveTo(n * 0.03, h * 0.66); ctx.lineTo(n * 0.97, h * 0.66); ctx.stroke(); }
+  if (guide === 'start') { ctx.beginPath(); ctx.arc(n * 0.04, h * 0.5, n * 0.007, 0, 7); ctx.fill(); }
+  ctx.restore();
+  drawStrokes(ctx, strokes, n, css('--ink'), 0.006);
+  if (result) {   // 빨간 추세선
+    ctx.save(); ctx.strokeStyle = ctx.fillStyle = '#d93a2b'; ctx.lineWidth = Math.max(2, n * 0.003);
+    ctx.beginPath(); ctx.moveTo(0, result.base * n); ctx.lineTo(n, (result.base + result.slope) * n); ctx.stroke();
+    for (const [x, y] of result.centers) { ctx.beginPath(); ctx.arc(x * n, y * n, n * 0.005, 0, 7); ctx.fill(); }
+    ctx.restore();
+  }
+}
+function resize() {
+  const w = Math.round(pad.clientWidth * (window.devicePixelRatio || 1));
+  if (w && w !== pad.width) { pad.width = w; pad.height = Math.round(w * 0.4); }
+  redraw();
+}
+function reset() { strokes.length = 0; result = null; $('feedback').textContent = ''; redraw(); }
+
+$('check').onclick = () => {
+  const count = SENTENCES[at].replace(/ /g, '').length;
+  result = strokes.length ? analyzeLine(strokes, count) : null;
+  if (!result) return void ($('feedback').textContent = '문장을 끝까지, 글자 사이를 조금 띄워 써 주세요.');
+  const big = document.createElement('p'); big.className = 'score'; big.textContent = result.total + '점';
+  const sub = document.createElement('p'); sub.className = 'sub';
+  sub.textContent = `줄 ${result.straight} · 크기 ${result.even} · 기울기 ${result.degrees >= 0 ? '+' : ''}${result.degrees.toFixed(1)}°`;
+  const tip = document.createElement('p'); tip.textContent = result.tips.join(' · ');
+  const streak = document.createElement('p'); streak.className = 'sub'; streak.textContent = `🔥 ${Streak.mark()}일 연속`;
+  $('feedback').replaceChildren(big, sub, tip, streak);
+  redraw();
+};
+$('clear').onclick = reset;
+$('undo').onclick = () => { strokes.pop(); result = null; $('feedback').textContent = ''; redraw(); };
+$('next').onclick = () => { at = (at + 1) % SENTENCES.length; $('sentence').textContent = SENTENCES[at]; reset(); };
+for (const b of $('guides').children) b.onclick = () => {
+  guide = b.dataset.guide;
+  for (const x of $('guides').children) x.className = x === b ? 'on' : '';
+  reset();
+};
+$('sentence').textContent = SENTENCES[0];
+$('guides').children[0].className = 'on';
+attachPen(pad, () => result ? [] : strokes, redraw);
+new ResizeObserver(resize).observe(pad);
+</script>
+</body>
+</html>
