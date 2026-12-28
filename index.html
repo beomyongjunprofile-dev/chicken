@@ -27,22 +27,15 @@
   .row { display:flex; gap:12px; flex-wrap:wrap; justify-content:center; }
   .row button { min-width:140px; }
   #msg { color:var(--warn); min-height:1.5em; font-size:16px; }
-  #result { font-size:clamp(34px, 8vw, 64px); line-height:1.5; word-break:keep-all; max-width:900px; }
+  .count { font-size:15px; color:var(--sub); }
+  #result p { margin:0; }
+  #result { font-size:clamp(26px, 5vw, 44px); line-height:1.5; word-break:keep-all; max-width:900px; }
   .small { font-size:15px; color:var(--sub); min-height:0; padding:8px 14px; }
 </style>
 </head>
 <body>
-<main id="home">
-  <h1>오늘의 치킨</h1>
-  <p>하나를 골라 주세요</p>
-  <div class="langs">
-    <button data-lang="ko">한국어</button>
-    <button data-lang="en">English</button>
-    <button data-lang="ja">日本語</button>
-  </div>
-</main>
-
-<main id="write" hidden>
+<main id="write">
+  <p class="count" id="count"></p>
   <p id="sentence"></p>
   <p id="ask">여기에 이 글자를 쓰세요<b id="ch"></b></p>
   <canvas id="pad" aria-label="글자 쓰기 칸"></canvas>
@@ -51,34 +44,45 @@
     <button id="clear">지우기</button>
     <button id="next" class="primary">다 썼어요</button>
   </div>
-  <button class="small back">처음으로</button>
+  <button class="small" id="prev">이전 글자</button>
 </main>
 
 <main id="done" hidden>
   <p>내 글씨로 만들었어요</p>
-  <p id="result"></p>
-  <button id="save" class="primary">폰트 저장</button>
+  <div id="result"></div>
+  <button id="save" class="primary">폰트 저장 (파일 1개)</button>
   <div class="row">
-    <button id="again">다시 쓰기</button>
-    <button class="back">처음으로</button>
+    <button id="fix">마지막 글자 고치기</button>
+    <button id="again">처음부터 다시</button>
   </div>
 </main>
 
-<script src="core.js?v=2"></script>
+<script src="core.js?v=3"></script>
 <script>
 'use strict';
 const T = window.Chicken, $ = id => document.getElementById(id);
-const SENTENCE = { ko:'다람쥐 헌 쳇바퀴에 타고파', en:'Nice to meet you', ja:'はじめまして' };
+const SENTENCES = {
+  ko:['다람쥐 헌 쳇바퀴에 타고파', '오늘은 치킨 먹는 날', '좋은 하루 보내세요'],
+  en:['Nice to meet you', 'Today is chicken day', 'Have a good one'],
+  ja:['はじめまして', 'こんにちは', 'ありがとう'],
+};
+// 세 언어를 이어서, 같은 글자는 한 번만 쓴다.
+const QUEUE = [];
+for (const [lang, list] of Object.entries(SENTENCES)) {
+  const seen = new Set();
+  for (const sentence of list) for (const ch of sentence)
+    if (ch !== ' ' && !seen.has(ch)) { seen.add(ch); QUEUE.push({ lang, ch, sentence }); }
+}
 const KEY = 'chicken-v2';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
-let lang = 'ko', chars = [], index = 0, strokes = [], current = null, penSeen = false, fontBytes = null, face = null, serial = 0;
+for (const l of Object.keys(SENTENCES)) saved[l] ||= {};
+let lang = 'ko', index = 0, strokes = [], current = null, penSeen = false, fontBytes = null, face = null, serial = 0;
 const pad = $('pad'), ctx = pad.getContext('2d');
 
-const unique = l => [...new Set([...SENTENCE[l]].filter(c => c !== ' '))];
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 function persist() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} }
-function show(id) { for (const s of ['home', 'write', 'done']) $(s).hidden = s !== id; window.scrollTo(0, 0); }
+function show(id) { for (const s of ['write', 'done']) $(s).hidden = s !== id; window.scrollTo(0, 0); }
 
 function redraw() {
   const n = pad.width;
@@ -105,40 +109,45 @@ function resize() {
 }
 
 function ask(i) {
-  index = i; strokes = []; current = null; $('msg').textContent = '';
-  const ch = chars[index];
-  $('ch').textContent = ch;
-  $('sentence').replaceChildren(...[...SENTENCE[lang]].map(c => {
+  index = i; current = null; $('msg').textContent = '';
+  const item = QUEUE[i];
+  lang = item.lang;
+  strokes = (saved[lang][item.ch] || []).map(s => s.slice());
+  show('write');
+  $('count').textContent = `${i + 1} / ${QUEUE.length}`;
+  $('ch').textContent = item.ch;
+  $('prev').hidden = i === 0;
+  $('sentence').replaceChildren(...[...item.sentence].map(c => {
     const s = document.createElement('span');
     s.textContent = c;
-    s.className = c === ch ? 'now' : saved[lang][c] ? 'done' : '';
+    s.className = c === item.ch ? 'now' : saved[lang][c] ? 'done' : '';
     return s;
   }));
   resize();
 }
 
-function start(l) {
-  lang = l; saved[l] ||= {}; chars = unique(l);
-  const first = chars.findIndex(c => !saved[l][c]);
-  if (first < 0) return finish();
-  show('write'); ask(first);
-}
+const firstMissing = () => QUEUE.findIndex(q => !saved[q.lang][q.ch]);
+function proceed() { const i = firstMissing(); if (i < 0) finish(); else ask(i); }
 
+// 세 언어를 폰트 하나에 담는다. 한글은 조합, 영어와 일본어는 쓴 모양 그대로.
 async function finish() {
   show('done');
-  const mine = ++serial, mineLang = lang;
-  const list = chars.map(ch => ({ ch, strokes:saved[lang][ch], latin:lang === 'en' }));
-  const built = lang === 'ko' ? T.buildTTF(list) : T.buildTTF([], 'Chicken Hand', list);
+  const mine = ++serial;
+  const of = l => QUEUE.filter(q => q.lang === l).map(q => ({ ch:q.ch, strokes:saved[l][q.ch], latin:l === 'en' }));
+  const built = T.buildTTF(of('ko'), 'Chicken Hand', [...of('en'), ...of('ja')]);
   fontBytes = built.bytes;
-  $('result').textContent = '';
+  $('result').replaceChildren();
   const next = new FontFace('Mine' + mine, built.bytes.slice().buffer);
   await next.load();
   if (mine !== serial) return;
   if (face) document.fonts.delete(face);
   document.fonts.add(face = next);
   $('result').style.fontFamily = `"Mine${mine}", sans-serif`;
-  $('result').lang = mineLang;
-  $('result').textContent = SENTENCE[mineLang];
+  $('result').replaceChildren(...Object.entries(SENTENCES).flatMap(([l, list]) => list.map(text => {
+    const p = document.createElement('p');
+    p.lang = l; p.textContent = text;
+    return p;
+  })));
 }
 
 function point(e) {
@@ -169,7 +178,7 @@ for (const t of ['pointerup', 'pointercancel']) pad.addEventListener(t, e => { i
 for (const t of ['touchstart', 'touchmove']) pad.addEventListener(t, e => e.preventDefault(), { passive:false });
 
 $('next').onclick = () => {
-  const ch = chars[index];
+  const { ch } = QUEUE[index];
   if (!strokes.length) return void ($('msg').textContent = '먼저 칸에 써 주세요.');
   // 한글은 획으로 자음과 모음을 나누므로 획수가 맞아야 한다.
   if (lang === 'ko') {
@@ -177,19 +186,29 @@ $('next').onclick = () => {
     if (!seg.ok) return void ($('msg').textContent = `한 획씩 떼어 ${seg.expected}획으로 써 주세요. 지금은 ${seg.got}획이에요.`);
   }
   saved[lang][ch] = strokes; persist();
-  const rest = chars.findIndex(c => !saved[lang][c]);
-  if (rest < 0) finish(); else ask(rest);
+  proceed();
 };
 $('clear').onclick = () => { strokes = []; $('msg').textContent = ''; redraw(); };
-$('again').onclick = () => { saved[lang] = {}; persist(); start(lang); };
-for (const b of document.querySelectorAll('[data-lang]')) b.onclick = () => start(b.dataset.lang);
-for (const b of document.querySelectorAll('.back')) b.onclick = () => show('home');
+$('prev').onclick = () => ask(index - 1);
+$('fix').onclick = () => ask(QUEUE.length - 1);
+let armed = 0;
+$('again').onclick = () => {
+  if (Date.now() - armed > 4000) {
+    armed = Date.now(); $('again').textContent = '한 번 더 누르면 모두 지워요';
+    setTimeout(() => $('again').textContent = '처음부터 다시', 4000);
+    return;
+  }
+  armed = 0; $('again').textContent = '처음부터 다시';
+  for (const l of Object.keys(SENTENCES)) saved[l] = {};
+  persist(); ask(0);
+};
 $('save').onclick = () => {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([fontBytes], { type:'font/ttf' })); a.download = `chicken-${lang}.ttf`; a.click();
+  a.href = URL.createObjectURL(new Blob([fontBytes], { type:'font/ttf' })); a.download = 'chicken.ttf'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 };
 new ResizeObserver(resize).observe(pad);
+proceed();
 </script>
 </body>
 </html>
