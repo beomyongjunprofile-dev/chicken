@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>오늘의 치킨</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="app.css">
+<style>
+  canvas.pad { width:min(100%, 50vh, 600px); aspect-ratio:5/7; }
+  #source { white-space:pre-line; font-size:17px; }
+  textarea { width:min(480px, 100%); -webkit-user-select:text; user-select:text; }
+</style>
+</head>
+<body>
+<a class="home" href="./">← 처음</a>
+<main>
+  <div class="row">
+    <select id="text" aria-label="필사할 글"></select>
+    <select id="style" aria-label="꾸밈">
+      <option value="poem">시 엽서</option><option value="letter">편지지</option>
+      <option value="newyear">연하장</option><option value="paper">원고지</option>
+    </select>
+  </div>
+  <p id="source"></p>
+  <textarea id="free" rows="2" placeholder="따라 쓸 글을 적어 두세요" hidden></textarea>
+  <canvas class="pad" id="pad" width="1000" height="1400" aria-label="필사 칸"></canvas>
+  <p class="sub" id="msg" role="status">카드 위에 직접 쓰세요.</p>
+  <div class="row">
+    <button id="undo">한 획 취소</button>
+    <button id="clear">모두 지우기</button>
+    <button id="png">그림 저장</button>
+    <button id="pdf" class="primary">PDF 저장</button>
+  </div>
+</main>
+<script src="common.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+// 저작권이 만료된 시만 넣는다.
+const TEXTS = [
+  { title:'서시', by:'윤동주', body:'죽는 날까지 하늘을 우러러\n한 점 부끄럼이 없기를,\n잎새에 이는 바람에도\n나는 괴로워했다.' },
+  { title:'진달래꽃', by:'김소월', body:'나 보기가 역겨워\n가실 때에는\n말없이 고이 보내 드리우리다' },
+  { title:'새해 인사', by:'', body:'새해 복 많이 받으세요\n올해도 건강하고 행복하길' },
+  { title:'직접 쓰기', by:'', body:'' },
+];
+const KEY = 'chicken-card';
+let strokes = [];
+try { strokes = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
+const pad = $('pad'), ctx = pad.getContext('2d'), W = 1000, H = 1400;
+
+const STYLES = {
+  poem:{ ink:'#2b2724', back(g) {
+    g.fillStyle = '#f6f0e2'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = '#c9b99a'; g.lineWidth = 3; g.strokeRect(46, 46, W - 92, H - 92); g.strokeRect(60, 60, W - 120, H - 120);
+  } },
+  letter:{ ink:'#1f2a44', back(g) {
+    g.fillStyle = '#fffdf7'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = '#cfd9e8'; g.lineWidth = 2;
+    for (let y = 260; y < H - 120; y += 110) { g.beginPath(); g.moveTo(80, y); g.lineTo(W - 80, y); g.stroke(); }
+    g.strokeStyle = '#e6a3a3'; g.beginPath(); g.moveTo(130, 80); g.lineTo(130, H - 80); g.stroke();
+  } },
+  newyear:{ ink:'#fdf3d8', back(g) {
+    g.fillStyle = '#9d2a22'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = '#e3bd6a'; g.lineWidth = 5; g.strokeRect(50, 50, W - 100, H - 100);
+    for (const [x, y, r] of [[170,1230,90],[300,1280,55],[830,170,75],[730,120,38]]) { g.beginPath(); g.arc(x, y, r, 0, 7); g.lineWidth = 3; g.stroke(); }
+    g.fillStyle = '#e3bd6a'; g.textAlign = 'center';
+    g.font = 'bold 120px serif'; g.fillText(String(new Date().getFullYear() + (new Date().getMonth() > 9 ? 1 : 0)), W / 2, 250);
+    g.font = '40px serif'; g.fillText('謹 賀 新 年', W / 2, 320);
+  } },
+  paper:{ ink:'#222222', back(g) {
+    g.fillStyle = '#fbf8f0'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = '#d98b7a'; g.lineWidth = 2;
+    for (let row = 0; row < 9; row++) for (let col = 0; col < 8; col++) g.strokeRect(100 + col * 100, 180 + row * 125, 100, 100);
+  } },
+};
+
+function redraw() {
+  const style = STYLES[$('style').value], t = TEXTS[$('text').value];
+  ctx.clearRect(0, 0, W, H);
+  style.back(ctx);
+  drawStrokes(ctx, strokes, W, style.ink, 0.008);
+  if (t.by) { ctx.fillStyle = style.ink; ctx.globalAlpha = 0.7; ctx.textAlign = 'right'; ctx.font = '32px serif'; ctx.fillText(`${t.by} 「${t.title}」`, W - 90, H - 90); ctx.globalAlpha = 1; }
+}
+function persist() { try { localStorage.setItem(KEY, JSON.stringify(strokes)); } catch (e) {} }
+function pick() {
+  const t = TEXTS[$('text').value];
+  $('source').textContent = t.body;
+  $('free').hidden = !!t.body;
+  redraw();
+}
+
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+const toBlob = type => new Promise(r => pad.toBlob(r, type, 0.92));
+
+// 그림 한 장을 A4 비율에 가까운 한 쪽짜리 PDF에 담는다.
+async function makePdf() {
+  const jpg = new Uint8Array(await (await toBlob('image/jpeg')).arrayBuffer());
+  const enc = new TextEncoder(), parts = [], offsets = [];
+  let length = 0;
+  const add = d => { const b = typeof d === 'string' ? enc.encode(d) : d; parts.push(b); length += b.length; };
+  const obj = (n, head, stream) => {
+    offsets[n] = length; add(`${n} 0 obj\n${head}\n`);
+    if (stream) { add('stream\n'); add(stream); add('\nendstream\n'); }
+    add('endobj\n');
+  };
+  const draw = 'q 595 0 0 833 0 0 cm /Im Do Q';
+  add('%PDF-1.4\n');
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  obj(3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 833] /Resources << /XObject << /Im 4 0 R >> >> /Contents 5 0 R >>');
+  obj(4, `<< /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>`, jpg);
+  obj(5, `<< /Length ${draw.length} >>`, draw);
+  const xref = length;
+  add('xref\n0 6\n0000000000 65535 f \n');
+  for (let n = 1; n <= 5; n++) add(String(offsets[n]).padStart(10, '0') + ' 00000 n \n');
+  add(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  return new Blob(parts, { type:'application/pdf' });
+}
+
+async function save(kind) {
+  if (strokes.length < 3) return void ($('msg').textContent = '먼저 카드에 글을 써 주세요.');
+  const blob = kind === 'pdf' ? await makePdf() : await toBlob('image/png');
+  download(blob, `chicken-card.${kind}`);
+  $('msg').textContent = `저장했어요. 🔥 ${Streak.mark()}일 연속`;
+}
+
+$('text').append(...TEXTS.map((t, i) => new Option(t.by ? `${t.title} · ${t.by}` : t.title, i)));
+$('text').onchange = () => { if (TEXTS[$('text').value].title === '새해 인사') $('style').value = 'newyear'; pick(); };
+$('style').onchange = redraw;
+$('undo').onclick = () => { strokes.pop(); persist(); redraw(); };
+let armed = 0;
+$('clear').onclick = () => {
+  if (Date.now() - armed > 4000) { armed = Date.now(); $('msg').textContent = '한 번 더 누르면 모두 지워요.'; return; }
+  armed = 0; strokes.length = 0; persist(); redraw(); $('msg').textContent = '카드 위에 직접 쓰세요.';
+};
+$('png').onclick = () => save('png');
+$('pdf').onclick = () => save('pdf');
+attachPen(pad, () => strokes, redraw);
+pad.addEventListener('pointerup', persist);
+pick();
+</script>
+</body>
+</html>

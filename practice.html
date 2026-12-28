@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>오늘의 치킨</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Klee+One&family=Patrick+Hand&display=swap">
+<link rel="stylesheet" href="app.css">
+<style> canvas.pad { width:min(100%, 50vh, 520px); aspect-ratio:1; background:var(--card); } </style>
+</head>
+<body>
+<a class="home" href="./">← 처음</a>
+<main id="play">
+  <div class="row" id="langs"><button data-lang="ko">한국어</button><button data-lang="en">English</button><button data-lang="ja">日本語</button></div>
+  <div class="row" id="guides"><button data-guide="0.3">본보기 진하게</button><button data-guide="0.1">흐리게</button><button data-guide="0">안 보고</button></div>
+  <p class="sub" id="count"></p>
+  <p style="font-size:56px; line-height:1.1" id="ch"></p>
+  <canvas class="pad" id="pad" aria-label="글자 쓰기 칸"></canvas>
+  <div id="feedback" role="status"></div>
+  <div class="row">
+    <button id="clear">지우기</button>
+    <button id="check" class="primary">채점</button>
+    <button id="next" class="primary" hidden>다음</button>
+  </div>
+</main>
+<main id="result" hidden>
+  <p>오늘의 점수</p>
+  <p class="score" id="avg"></p>
+  <p id="best" class="sub"></p>
+  <p class="streak" id="streak"></p>
+  <div class="row"><button id="again" class="primary">한 번 더</button><a class="btn" href="./">처음으로</a></div>
+</main>
+<script src="common.js"></script>
+<script src="score.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const SETS = {
+  ko:{ font:'Gowun Dodum', chars:'가나다라마바사아자차카타파하고노도로모보소오조초한글꽃별달밤봄빛숲길' },
+  en:{ font:'Patrick Hand', chars:'abcdefghijklmnopqrstuvwxyzABCDEGHMNRST' },
+  ja:{ font:'Klee One', chars:'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほ' },
+};
+const ROUND = 5;
+let lang = 'ko', guide = 0.3, chars = [], index = 0, strokes = [], scores = [], target = [], graded = false;
+const pad = $('pad'), ctx = pad.getContext('2d');
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+function redraw() {
+  const n = pad.width, ch = chars[index];
+  ctx.clearRect(0, 0, n, n);
+  ctx.save(); ctx.strokeStyle = css('--line'); ctx.lineWidth = 2; ctx.setLineDash([10, 10]); ctx.beginPath();
+  if (lang === 'en') for (const y of [0.18, 0.42, 0.72]) { ctx.moveTo(0, n * y); ctx.lineTo(n, n * y); }
+  else { ctx.moveTo(n / 2, 0); ctx.lineTo(n / 2, n); ctx.moveTo(0, n / 2); ctx.lineTo(n, n / 2); }
+  ctx.stroke(); ctx.restore();
+  const alpha = graded ? 0.3 : guide;
+  if (alpha && ch) {
+    ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = css('--accent');
+    const [x, y] = Score.place(ctx, ch, SETS[lang].font, lang, n);
+    ctx.fillText(ch, x, y); ctx.restore();
+  }
+  drawStrokes(ctx, strokes, n, css('--ink'), 0.035);
+}
+function resize() {
+  const w = Math.round(pad.clientWidth * (window.devicePixelRatio || 1));
+  if (w && w !== pad.width) pad.width = pad.height = w;
+  redraw();
+}
+function mark() {
+  for (const b of $('langs').children) b.className = b.dataset.lang === lang ? 'on' : '';
+  for (const b of $('guides').children) b.className = Number(b.dataset.guide) === guide ? 'on' : '';
+}
+
+async function show(i) {
+  index = i; strokes.length = 0; graded = false; target = [];
+  const ch = chars[i], font = SETS[lang].font;
+  $('count').textContent = `${i + 1} / ${ROUND}`;
+  $('ch').textContent = ch; $('ch').style.fontFamily = `"${font}"`;
+  $('feedback').textContent = '';
+  $('check').hidden = false; $('next').hidden = true;
+  let loaded = [];
+  try { loaded = await document.fonts.load(`100px "${font}"`, ch); } catch (e) {}
+  if (chars[i] !== ch) return;
+  if (!loaded.length) { $('feedback').textContent = '본보기 글꼴을 불러오지 못했어요. 인터넷을 확인하고 새로고침해 주세요.'; return resize(); }
+  target = Score.skeleton(ch, font, lang);
+  resize();
+}
+function start() {
+  chars = [...SETS[lang].chars].sort(() => Math.random() - 0.5).slice(0, ROUND);
+  scores = []; $('play').hidden = false; $('result').hidden = true; mark(); show(0);
+}
+
+$('check').onclick = () => {
+  if (!target.length) return;
+  if (!strokes.length) return void ($('feedback').textContent = '먼저 칸에 써 주세요.');
+  const r = Score.judge(target, strokes, lang);
+  graded = true; scores[index] = r.total;
+  const big = document.createElement('p'); big.className = 'score'; big.textContent = r.total + '점';
+  const sub = document.createElement('p'); sub.className = 'sub'; sub.textContent = `모양 ${r.shape} · 크기 ${r.size} · 위치 ${r.position}`;
+  const tip = document.createElement('p'); tip.textContent = r.tips.join(' · ');
+  $('feedback').replaceChildren(big, sub, tip);
+  $('check').hidden = true; $('next').hidden = false; redraw();
+};
+$('next').onclick = () => {
+  if (index + 1 < ROUND) return void show(index + 1);
+  const avg = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+  const key = 'chicken-best-' + lang;
+  let best = 0;
+  try { best = Number(localStorage.getItem(key)) || 0; localStorage.setItem(key, Math.max(best, avg)); } catch (e) {}
+  $('play').hidden = true; $('result').hidden = false;
+  $('avg').textContent = avg + '점';
+  $('best').textContent = !best ? '첫 기록이에요' : avg > best ? `최고 기록! 이전 ${best}점` : `최고 기록 ${best}점`;
+  $('streak').textContent = `🔥 ${Streak.mark()}일 연속`;
+};
+// 채점한 뒤에 지우면 같은 글자를 다시 연습한다.
+$('clear').onclick = () => { strokes.length = 0; graded = false; $('feedback').textContent = ''; $('check').hidden = false; $('next').hidden = true; redraw(); };
+$('again').onclick = start;
+for (const b of $('langs').children) b.onclick = () => { lang = b.dataset.lang; start(); };
+for (const b of $('guides').children) b.onclick = () => { guide = Number(b.dataset.guide); mark(); redraw(); };
+attachPen(pad, () => graded ? [] : strokes, redraw);
+new ResizeObserver(resize).observe(pad);
+start();
+</script>
+</body>
+</html>

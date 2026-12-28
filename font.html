@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>오늘의 치킨</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { --bg:#faf8f4; --card:#fff; --ink:#1d1b18; --sub:#8a847a; --line:#e4dfd6; --accent:#2f5d50; --warn:#b3402a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161513; --card:#201f1c; --ink:#f1ede6; --sub:#8f897f; --line:#3d3a34; --accent:#7fc4ad; --warn:#ff8f76; } }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:18px/1.5 system-ui, sans-serif; text-align:center;
+         -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  main { min-height:100dvh; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; padding:16px; }
+  h1 { font-size:24px; margin:0; } p { margin:0; }
+  button { font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 24px; min-height:56px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--bg); font-weight:700; }
+  .langs { display:flex; flex-direction:column; gap:12px; width:min(360px, 100%); }
+  .langs button { font-size:24px; min-height:80px; }
+  #sentence { font-size:22px; color:var(--sub); }
+  #sentence .now { color:var(--ink); font-weight:700; border-bottom:3px solid var(--accent); }
+  #sentence .done { color:var(--accent); }
+  #ask { font-size:22px; }
+  #ask b { font-size:64px; line-height:1.1; display:block; }
+  canvas { width:min(100%, 56vh, 560px); aspect-ratio:1; background:var(--card); border:2px solid var(--line); border-radius:16px; touch-action:none; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; justify-content:center; }
+  .row button { min-width:140px; }
+  #msg { color:var(--warn); min-height:1.5em; font-size:16px; }
+  .count { font-size:15px; color:var(--sub); }
+  #result p { margin:0; }
+  #result { font-size:clamp(26px, 5vw, 44px); line-height:1.5; word-break:keep-all; max-width:900px; }
+  .home { position:fixed; top:12px; left:16px; color:var(--sub); text-decoration:none; }
+  .small { font-size:15px; color:var(--sub); min-height:0; padding:8px 14px; }
+</style>
+</head>
+<body>
+<a class="home" href="./">← 처음</a>
+<main id="write">
+  <p class="count" id="count"></p>
+  <p id="sentence"></p>
+  <p id="ask">여기에 이 글자를 쓰세요<b id="ch"></b></p>
+  <canvas id="pad" aria-label="글자 쓰기 칸"></canvas>
+  <p id="msg" role="status"></p>
+  <div class="row">
+    <button id="clear">지우기</button>
+    <button id="next" class="primary">다 썼어요</button>
+  </div>
+  <button class="small" id="prev">이전 글자</button>
+</main>
+
+<main id="done" hidden>
+  <p>내 글씨로 만들었어요</p>
+  <div id="result"></div>
+  <button id="save" class="primary">폰트 저장 (파일 1개)</button>
+  <div class="row">
+    <button id="fix">마지막 글자 고치기</button>
+    <button id="again">처음부터 다시</button>
+  </div>
+</main>
+
+<script src="core.js?v=3"></script>
+<script>
+'use strict';
+const T = window.Chicken, $ = id => document.getElementById(id);
+const SENTENCES = {
+  ko:['다람쥐 헌 쳇바퀴에 타고파', '오늘은 치킨 먹는 날', '좋은 하루 보내세요'],
+  en:['Nice to meet you', 'Today is chicken day', 'Have a good one'],
+  ja:['はじめまして', 'こんにちは', 'ありがとう'],
+};
+// 세 언어를 이어서, 같은 글자는 한 번만 쓴다.
+const QUEUE = [];
+for (const [lang, list] of Object.entries(SENTENCES)) {
+  const seen = new Set();
+  for (const sentence of list) for (const ch of sentence)
+    if (ch !== ' ' && !seen.has(ch)) { seen.add(ch); QUEUE.push({ lang, ch, sentence }); }
+}
+const KEY = 'chicken-v2';
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
+for (const l of Object.keys(SENTENCES)) saved[l] ||= {};
+let lang = 'ko', index = 0, strokes = [], current = null, penSeen = false, fontBytes = null, face = null, serial = 0;
+const pad = $('pad'), ctx = pad.getContext('2d');
+
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+function persist() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} }
+function show(id) { for (const s of ['write', 'done']) $(s).hidden = s !== id; window.scrollTo(0, 0); }
+
+function redraw() {
+  const n = pad.width;
+  ctx.clearRect(0, 0, n, n);
+  ctx.strokeStyle = css('--line'); ctx.lineWidth = 2; ctx.setLineDash([10, 10]); ctx.beginPath();
+  // 영어는 높이 줄 세 개, 나머지는 십자선
+  if (lang === 'en') for (const y of [0.18, 0.42, 0.72]) { ctx.moveTo(0, n * y); ctx.lineTo(n, n * y); }
+  else { ctx.moveTo(n / 2, 0); ctx.lineTo(n / 2, n); ctx.moveTo(0, n / 2); ctx.lineTo(n, n / 2); }
+  ctx.stroke(); ctx.setLineDash([]);
+  ctx.strokeStyle = ctx.fillStyle = css('--ink'); ctx.lineCap = ctx.lineJoin = 'round';
+  const w = p => n * 0.045 * (0.75 + 0.5 * p);
+  for (const s of strokes) {
+    if (s.length === 1) { ctx.beginPath(); ctx.arc(s[0][0] * n, s[0][1] * n, w(s[0][2]) / 2, 0, 7); ctx.fill(); }
+    for (let i = 1; i < s.length; i++) {
+      ctx.lineWidth = w(s[i][2]); ctx.beginPath();
+      ctx.moveTo(s[i-1][0] * n, s[i-1][1] * n); ctx.lineTo(s[i][0] * n, s[i][1] * n); ctx.stroke();
+    }
+  }
+}
+function resize() {
+  const w = Math.round(pad.clientWidth * (window.devicePixelRatio || 1));
+  if (w && w !== pad.width) pad.width = pad.height = w;
+  redraw();
+}
+
+function ask(i) {
+  index = i; current = null; $('msg').textContent = '';
+  const item = QUEUE[i];
+  lang = item.lang;
+  strokes = (saved[lang][item.ch] || []).map(s => s.slice());
+  show('write');
+  $('count').textContent = `${i + 1} / ${QUEUE.length}`;
+  $('ch').textContent = item.ch;
+  $('prev').hidden = i === 0;
+  $('sentence').replaceChildren(...[...item.sentence].map(c => {
+    const s = document.createElement('span');
+    s.textContent = c;
+    s.className = c === item.ch ? 'now' : saved[lang][c] ? 'done' : '';
+    return s;
+  }));
+  resize();
+}
+
+const firstMissing = () => QUEUE.findIndex(q => !saved[q.lang][q.ch]);
+function proceed() { const i = firstMissing(); if (i < 0) finish(); else ask(i); }
+
+// 세 언어를 폰트 하나에 담는다. 한글은 조합, 영어와 일본어는 쓴 모양 그대로.
+async function finish() {
+  show('done');
+  const mine = ++serial;
+  const of = l => QUEUE.filter(q => q.lang === l).map(q => ({ ch:q.ch, strokes:saved[l][q.ch], latin:l === 'en' }));
+  const built = T.buildTTF(of('ko'), 'Chicken Hand', [...of('en'), ...of('ja')]);
+  fontBytes = built.bytes;
+  $('result').replaceChildren();
+  const next = new FontFace('Mine' + mine, built.bytes.slice().buffer);
+  await next.load();
+  if (mine !== serial) return;
+  if (face) document.fonts.delete(face);
+  document.fonts.add(face = next);
+  $('result').style.fontFamily = `"Mine${mine}", sans-serif`;
+  $('result').replaceChildren(...Object.entries(SENTENCES).flatMap(([l, list]) => list.map(text => {
+    const p = document.createElement('p');
+    p.lang = l; p.textContent = text;
+    return p;
+  })));
+}
+
+function point(e) {
+  const r = pad.getBoundingClientRect();
+  const clamp = v => Math.min(1, Math.max(0, Math.round(v * 10000) / 10000));
+  const p = e.pointerType === 'pen' && e.pressure > 0 ? Math.round(e.pressure * 100) / 100 : 0.5;
+  return [clamp((e.clientX - r.left - pad.clientLeft) / pad.clientWidth), clamp((e.clientY - r.top - pad.clientTop) / pad.clientHeight), p];
+}
+pad.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'pen') penSeen = true;
+  if (penSeen && e.pointerType === 'touch') return;
+  if (current || e.button > 0) return;
+  e.preventDefault();
+  try { pad.setPointerCapture(e.pointerId); } catch (err) {}
+  current = { id:e.pointerId, s:[point(e)] };
+  strokes.push(current.s); $('msg').textContent = ''; redraw();
+});
+pad.addEventListener('pointermove', e => {
+  if (!current || e.pointerId !== current.id) return;
+  const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  for (const ev of list.length ? list : [e]) {
+    const p = point(ev), last = current.s[current.s.length - 1];
+    if (Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.004) current.s.push(p);
+  }
+  redraw();
+});
+for (const t of ['pointerup', 'pointercancel']) pad.addEventListener(t, e => { if (current && e.pointerId === current.id) current = null; });
+for (const t of ['touchstart', 'touchmove']) pad.addEventListener(t, e => e.preventDefault(), { passive:false });
+
+$('next').onclick = () => {
+  const { ch } = QUEUE[index];
+  if (!strokes.length) return void ($('msg').textContent = '먼저 칸에 써 주세요.');
+  // 한글은 획으로 자음과 모음을 나누므로 획수가 맞아야 한다.
+  if (lang === 'ko') {
+    const seg = T.segment(ch, strokes);
+    if (!seg.ok) return void ($('msg').textContent = `한 획씩 떼어 ${seg.expected}획으로 써 주세요. 지금은 ${seg.got}획이에요.`);
+  }
+  saved[lang][ch] = strokes; persist();
+  proceed();
+};
+$('clear').onclick = () => { strokes = []; $('msg').textContent = ''; redraw(); };
+$('prev').onclick = () => ask(index - 1);
+$('fix').onclick = () => ask(QUEUE.length - 1);
+let armed = 0;
+$('again').onclick = () => {
+  if (Date.now() - armed > 4000) {
+    armed = Date.now(); $('again').textContent = '한 번 더 누르면 모두 지워요';
+    setTimeout(() => $('again').textContent = '처음부터 다시', 4000);
+    return;
+  }
+  armed = 0; $('again').textContent = '처음부터 다시';
+  for (const l of Object.keys(SENTENCES)) saved[l] = {};
+  persist(); ask(0);
+};
+$('save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([fontBytes], { type:'font/ttf' })); a.download = 'chicken.ttf'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+new ResizeObserver(resize).observe(pad);
+proceed();
+</script>
+</body>
+</html>
