@@ -32,7 +32,8 @@
   <div class="row"><button id="again" class="primary">한 번 더</button><a class="btn" href="./">처음으로</a></div>
 </main>
 <script src="common.js"></script>
-<script src="score.js?v=2"></script>
+<script src="detail.js?v=3"></script>
+<script src="score.js?v=3"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -42,7 +43,7 @@ const SETS = {
   ja:{ font:'Klee One', chars:'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほ' },
 };
 const ROUND = 5;
-let lang = 'ko', guide = 0.3, chars = [], index = 0, strokes = [], scores = [], target = [], graded = false;
+let lang = 'ko', guide = 0.3, chars = [], index = 0, strokes = [], scores = [], target = [], graded = false, marks = [];
 const pad = $('pad'), ctx = pad.getContext('2d');
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
@@ -60,6 +61,15 @@ function redraw() {
     ctx.fillText(ch, x, y); ctx.restore();
   }
   drawStrokes(ctx, strokes, n, css('--ink'), 0.035);
+  if (!graded) return;
+  ctx.save(); ctx.strokeStyle = '#e0412f'; ctx.lineWidth = n * 0.008; ctx.lineCap = 'round';
+  for (const m of marks) {
+    ctx.beginPath();
+    if (m.at) ctx.arc(m.at[0] * n, m.at[1] * n, n * 0.045, 0, 7);
+    else m.seg.forEach(([x, y], i) => i ? ctx.lineTo(x * n, y * n) : ctx.moveTo(x * n, y * n));
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 function resize() {
   const w = Math.round(pad.clientWidth * (window.devicePixelRatio || 1));
@@ -94,10 +104,10 @@ $('check').onclick = () => {
   if (!target.length) return;
   if (!strokes.length) return void ($('feedback').textContent = '먼저 칸에 써 주세요.');
   const r = Score.judge(target, strokes, lang);
-  graded = true; scores[index] = r.total;
+  graded = true; scores[index] = r.total; marks = r.marks;
   const big = document.createElement('p'); big.className = 'score'; big.textContent = r.total + '점';
-  const sub = document.createElement('p'); sub.className = 'sub'; sub.textContent = `모양 ${r.shape} · 선 ${r.line} · 크기 ${r.size} · 위치 ${r.position}`;
-  const tip = document.createElement('p'); tip.textContent = r.tips.join(' · ');
+  const sub = document.createElement('p'); sub.className = 'sub'; sub.textContent = `모양 ${r.shape} · 선 ${r.line} · 마무리 ${r.finish} · 크기 ${r.size} · 위치 ${r.position}`;
+  const tip = document.createElement('p'); tip.style.whiteSpace = 'pre-line'; tip.textContent = r.tips.join('\n');
   $('feedback').replaceChildren(big, sub, tip);
   $('check').hidden = true; $('next').hidden = false; redraw();
 };

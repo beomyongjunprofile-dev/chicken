@@ -1,0 +1,97 @@
+'use strict';
+// 획 하나하나 검사: 기울기(본보기 대비), 휨, 짧게 끝남, 맞닿는 곳의 벌어짐.
+// 입력 좌표는 크기와 위치를 본보기에 맞춘 뒤의 값이다.
+function inspectStrokes(target, strokes, direction, resample) {
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const issues = [];
+  const where = ([x, y]) => (x < 0.4 ? '왼쪽' : x > 0.6 ? '오른쪽' : '가운데') + (y < 0.4 ? ' 위' : y > 0.6 ? ' 아래' : '');
+
+  // 꺾이는 곳에서 나눠 곧은 조각으로 만든다.
+  function pieces(pts) {
+    const out = []; let from = 0; const h = 8;
+    for (let i = h; i < pts.length - h; i++) {
+      const a = Math.atan2(pts[i][1] - pts[i-h][1], pts[i][0] - pts[i-h][0]);
+      const b = Math.atan2(pts[i+h][1] - pts[i][1], pts[i+h][0] - pts[i][0]);
+      if (Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a))) > 0.95) { out.push(pts.slice(from, i + 1)); from = i; i += h; }
+    }
+    out.push(pts.slice(from));
+    return out;
+  }
+  // 점들의 주축: 중심, 방향 벡터
+  function axis(pts, horizontal) {
+    const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length, my = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    let xx = 0, yy = 0, xy = 0;
+    for (const [x, y] of pts) { xx += (x-mx) ** 2; yy += (y-my) ** 2; xy += (x-mx) * (y-my); }
+    const t = Math.atan2(2 * xy, xx - yy) / 2;
+    let u = [Math.cos(t), Math.sin(t)];
+    if (horizontal ? u[0] < 0 : u[1] < 0) u = [-u[0], -u[1]];   // 가로는 왼→오, 세로는 위→아래
+    const along = p => (p[0]-mx) * u[0] + (p[1]-my) * u[1];
+    const across = p => -(p[0]-mx) * u[1] + (p[1]-my) * u[0];
+    return { u, along, across };
+  }
+  // 양 끝을 이은 선에서 가장 멀리 벗어난 정도 (길이 대비)
+  function bow(pts, ax) {
+    const sorted = [...pts].sort((a, b) => ax.along(a) - ax.along(b));
+    const a = sorted[0], b = sorted[sorted.length - 1], len = dist(a, b);
+    // 짧은 획은 작은 떨림도 비율이 커지므로 길이를 최소 0.25로 본다.
+    return Math.max(...sorted.map(p => Math.abs((b[0]-a[0]) * (a[1]-p[1]) - (a[0]-p[0]) * (b[1]-a[1])) / len)) / Math.max(len, 0.25);
+  }
+
+  const lines = strokes.map(s => resample([s]));
+  for (const pts of lines) for (const seg of pieces(pts)) {
+    const a = seg[0], b = seg[seg.length - 1];
+    if (seg.length < 8 || dist(a, b) < 0.1) continue;
+    const slant = Math.abs(Math.atan2(b[1] - a[1], b[0] - a[0])) * 180 / Math.PI;
+    const horizontal = slant < 35 || slant > 145;
+    if (!horizontal && (slant < 55 || slant > 125)) continue;   // 사선과 곡선은 건너뛴다
+    const ax = axis(seg, horizontal);
+    const lo = Math.min(...seg.map(ax.along)), hi = Math.max(...seg.map(ax.along));
+    // 이 조각에 해당하는 본보기 선
+    const match = target.filter(q => {
+      const t = ax.along(q), d = direction(q, target);
+      return d !== null && Math.abs(ax.across(q)) < 0.055 && t > lo - 0.1 && t < hi + 0.1
+        && Math.abs(Math.cos(d) * ax.u[0] + Math.sin(d) * ax.u[1]) > 0.85;
+    });
+    if (match.length < 10) continue;
+    const want = axis(match, horizontal);
+    const mid = seg[seg.length >> 1], name = `${where(mid)} ${horizontal ? '가로획' : '세로획'}`;
+
+    // 화면은 y가 아래로 커지므로 가로획은 부호를 뒤집어 "올라가면 +"
+    const angle = u => horizontal ? -Math.atan2(u[1], u[0]) * 180 / Math.PI : Math.atan2(u[0], u[1]) * 180 / Math.PI;
+    const off = angle(ax.u) - angle(want.u);
+    if (Math.abs(off) > 2) issues.push({
+      cost:Math.min(18, (Math.abs(off) - 2) * (horizontal && off < 0 ? 3.5 : 2.8)), seg,
+      tip:horizontal ? `${name}을 ${Math.round(Math.abs(off))}° 더 ${off < 0 ? '올려' : '눕혀'} 주세요`
+        : `${name}이 아래로 갈수록 ${off > 0 ? '오른쪽' : '왼쪽'}으로 ${Math.round(Math.abs(off))}° 밀려요`,
+    });
+    const extra = bow(seg, ax) - bow(match, want);
+    if (extra > 0.018) issues.push({ cost:Math.min(18, (extra - 0.018) * 550), seg, tip:`${name}이 휘었어요. 한 번에 곧게 그어 보세요` });
+    const tlo = Math.min(...match.map(ax.along)), thi = Math.max(...match.map(ax.along));
+    const short = Math.max(0, lo - tlo) + Math.max(0, thi - hi);
+    if (short > 0.022) issues.push({ cost:Math.min(15, (short - 0.022) * 260), seg, tip:`${name}이 짧게 끝났어요` });
+  }
+
+  // 본보기에서는 이어지는데 벌어진 곳: 획 끝에서 다른 획까지의 틈이 본보기 선 위에 있는지
+  const nearTarget = p => Math.min(...target.map(q => dist(p, q)));
+  const seen = [];
+  lines.forEach((pts, i) => {
+    for (const end of [pts[0], pts[pts.length - 1]]) {
+      let best = null, gap = 9;
+      lines.forEach((other, j) => {
+        // 이미 닿아 있는 획(예: ㅏ의 곁줄기와 기둥)의 반대쪽 끝은 검사하지 않는다.
+        if (i === j || pts.some(q => other.some(p => dist(q, p) < 0.038))) return;
+        for (const p of other) { const d = dist(end, p); if (d < gap) { gap = d; best = p; } }
+      });
+      if (!best || gap < 0.038 || gap > 0.13) continue;   // 0.038: 획 굵기 안쪽이면 닿은 것
+      const between = [0.25, 0.5, 0.75].map(k => [end[0] + (best[0] - end[0]) * k, end[1] + (best[1] - end[1]) * k]);
+      if (between.some(p => nearTarget(p) > 0.028) || seen.some(p => dist(p, end) < 0.08)) continue;
+      seen.push(end);
+      issues.push({ cost:Math.min(18, 9 + (gap - 0.03) * 180), at:[(end[0] + best[0]) / 2, (end[1] + best[1]) / 2],
+        tip:`${where(end)} 모서리가 벌어졌어요. 끝까지 닿게 써 주세요` });
+    }
+  });
+
+  issues.sort((a, b) => b.cost - a.cost);
+  const score = Math.round(Math.max(0, 100 - issues.reduce((a, v) => a + v.cost, 0) * 0.7));
+  return { score, issues };
+}

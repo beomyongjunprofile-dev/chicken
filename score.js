@@ -144,7 +144,9 @@ const Score = (() => {
     const dx = uc[0] - tc[0], dy = uc[1] - tc[1];
     const position = clamp(100 - Math.max(0, Math.hypot(dx, dy) - 0.03) * 500);
     // 가중 평균에 더해, 모양이나 선이 나쁘면 총점이 그보다 많이 높지 않게 막는다.
-    const total = clamp(Math.min(shape * 0.45 + line * 0.4 + size * 0.075 + position * 0.075, line + 20, shape + 20));
+    const detail = inspectStrokes(target, strokes.map(s => s.map(move)), direction, resample);
+    const finish = detail.score;
+    const total = clamp(Math.min(shape * 0.25 + line * 0.2 + finish * 0.45 + size * 0.05 + position * 0.05, line + 20, shape + 20, finish + 25));
 
     const tips = [];
     if (coverage < 0.85) tips.push('빠지거나 짧은 획이 있어요');
@@ -160,7 +162,16 @@ const Score = (() => {
     const deg = lang === 'en' ? null : tilt(strokes);
     if (deg !== null && Math.abs(deg) > 5) tips.push(`가로획이 ${deg > 0 ? '오른쪽 위' : '오른쪽 아래'}로 ${Math.round(Math.abs(deg))}° 기울었어요`);
     if (!tips.length) tips.push(total >= 90 ? '아주 좋아요!' : '획 모양을 본보기와 더 비슷하게 해 보세요');
-    return { total, shape, line, size, position, tips };
+    // 빨간 표시는 화면 좌표로 되돌려 준다.
+    const back = ([x, y]) => [uc[0] + (x - tc[0]) / k, uc[1] + (y - tc[1]) / k];
+    const marks = detail.issues.slice(0, 3).map(i => ({ seg:i.seg && i.seg.map(back), at:i.at && back(i.at) }));
+    const finishTips = detail.issues.slice(0, 3).map(i => i.tip);
+    if (finishTips.length) {
+      // 구체적인 지적이 있으면 뭉뚱그린 말은 뺀다.
+      for (const vague of ['아주 좋아요!', '획 모양을 본보기와 더 비슷하게 해 보세요']) if (tips.includes(vague)) tips.splice(tips.indexOf(vague), 1);
+      tips.unshift(...finishTips);
+    }
+    return { total, shape, line, finish, size, position, tips, marks };
   }
 
   return { skeleton, judge, place };
