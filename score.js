@@ -74,21 +74,6 @@ const Score = (() => {
   const nearest = (p, list) => { let d = 9; for (const q of list) { const v = (p[0]-q[0]) ** 2 + (p[1]-q[1]) ** 2; if (v < d) d = v; } return Math.sqrt(d); };
   const clamp = v => Math.round(Math.max(0, Math.min(100, v)));
 
-  // 곧은 가로획이 얼마나 기울었는지 (도, 오른쪽이 올라가면 +)
-  function tilt(strokes) {
-    let sum = 0, weight = 0;
-    for (const s of strokes) {
-      const a = s[0], b = s[s.length - 1], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      let path = 0;
-      for (let i = 1; i < s.length; i++) path += Math.hypot(s[i][0] - s[i-1][0], s[i][1] - s[i-1][1]);
-      if (len < 0.15 || len / path < 0.95) continue;
-      const [l, r] = a[0] < b[0] ? [a, b] : [b, a];
-      const deg = Math.atan2(l[1] - r[1], r[0] - l[0]) * 180 / Math.PI;
-      if (Math.abs(deg) <= 25) { sum += deg * len; weight += len; }
-    }
-    return weight ? sum / weight : null;
-  }
-
   // 점 주변이 어느 방향의 선인지. 모서리나 교차점처럼 방향이 분명하지 않으면 null.
   function direction(p, list) {
     const near = list.filter(q => (p[0]-q[0]) ** 2 + (p[1]-q[1]) ** 2 < 0.045 ** 2);
@@ -159,8 +144,6 @@ const Score = (() => {
     if (dx > 0.06) tips.push('왼쪽으로 옮겨 보세요'); else if (dx < -0.06) tips.push('오른쪽으로 옮겨 보세요');
     if (dy > 0.06) tips.push(lang === 'en' ? '줄보다 아래에 있어요' : '위로 올려 보세요');
     else if (dy < -0.06) tips.push(lang === 'en' ? '줄보다 위에 있어요' : '아래로 내려 보세요');
-    const deg = lang === 'en' ? null : tilt(strokes);
-    if (deg !== null && Math.abs(deg) > 5) tips.push(`가로획이 ${deg > 0 ? '오른쪽 위' : '오른쪽 아래'}로 ${Math.round(Math.abs(deg))}° 기울었어요`);
     if (!tips.length) tips.push(total >= 90 ? '아주 좋아요!' : '획 모양을 본보기와 더 비슷하게 해 보세요');
     // 빨간 표시는 화면 좌표로 되돌려 준다.
     const back = ([x, y]) => [uc[0] + (x - tc[0]) / k, uc[1] + (y - tc[1]) / k];

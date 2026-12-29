@@ -39,10 +39,27 @@ function inspectStrokes(target, strokes, direction, resample) {
     return (Math.max(0, ...side) - Math.min(0, ...side)) / Math.max(len, 0.25);
   }
 
+  // 본보기 자체가 굽은 곳(ㅋ, ㅅ의 삐침 등)은 곧은 획 기준을 대지 않는다.
+  function curved(seg) {
+    const turns = [];
+    const a = seg[0], b = seg[seg.length - 1], chord = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    for (let i = 4; i < seg.length - 4; i += 4) {
+      let near = null, best = 0.05;
+      for (const q of target) { const d = dist(q, seg[i]); if (d < best) { best = d; near = q; } }
+      const d = near && direction(near, target);
+      if (d === null) continue;
+      const turn = Math.atan2(Math.sin(2 * (d - chord)), Math.cos(2 * (d - chord))) / 2;
+      if (Math.abs(turn) < 0.7) turns.push(turn);   // 모서리에서 만나는 다른 획의 방향은 뺀다
+    }
+    if (turns.length < 6) return false;
+    turns.sort((a, b) => a - b);
+    return (turns[Math.floor(turns.length * 0.9)] - turns[Math.floor(turns.length * 0.1)]) * 180 / Math.PI > 18;
+  }
+
   const lines = strokes.map(s => resample([s]));
   for (const pts of lines) for (const seg of pieces(pts)) {
     const a = seg[0], b = seg[seg.length - 1];
-    if (seg.length < 8 || dist(a, b) < 0.1) continue;
+    if (seg.length < 8 || dist(a, b) < 0.1 || curved(seg)) continue;
     const slant = Math.abs(Math.atan2(b[1] - a[1], b[0] - a[0])) * 180 / Math.PI;
     const horizontal = slant < 35 || slant > 145;
     if (!horizontal && (slant < 55 || slant > 125)) continue;   // 사선과 곡선은 건너뛴다
@@ -61,13 +78,14 @@ function inspectStrokes(target, strokes, direction, resample) {
     // 화면은 y가 아래로 커지므로 가로획은 부호를 뒤집어 "올라가면 +"
     const angle = u => horizontal ? -Math.atan2(u[1], u[0]) * 180 / Math.PI : Math.atan2(u[0], u[1]) * 180 / Math.PI;
     const off = angle(ax.u) - angle(want.u);
-    if (Math.abs(off) > 2.2) issues.push({
-      cost:Math.min(22, (Math.abs(off) - 2.2) * (horizontal && off < 0 ? 4 : 3.4)), seg,
+    const free = horizontal && off > 0 ? 3 : 2;
+    if (Math.abs(off) > free) issues.push({
+      cost:Math.min(22, 2 + (Math.abs(off) - free) * (horizontal && off < 0 ? 4 : 3.4)), seg,
       tip:horizontal ? `${name}을 ${Math.round(Math.abs(off))}° 더 ${off < 0 ? '올려' : '눕혀'} 주세요`
         : `${name}이 아래로 갈수록 ${off > 0 ? '오른쪽' : '왼쪽'}으로 ${Math.round(Math.abs(off))}° 밀려요`,
     });
     const extra = bow(seg, ax) - bow(match, want);
-    if (extra > 0.018) issues.push({ cost:Math.min(18, 4 + (extra - 0.018) * 500), seg, tip:`${name}이 휘거나 흔들렸어요. 한 번에 곧게 그어 보세요` });
+    if (extra > 0.018) issues.push({ cost:Math.min(18, 4 + (extra - 0.018) * 450), seg, tip:`${name}이 휘거나 흔들렸어요. 한 번에 곧게 그어 보세요` });
     const tlo = Math.min(...match.map(ax.along)), thi = Math.max(...match.map(ax.along));
     const short = Math.max(0, lo - tlo) + Math.max(0, thi - hi);
     if (short > 0.018) issues.push({ cost:Math.min(18, 3 + (short - 0.018) * 320), seg, tip:`${name}이 짧게 끝났어요` });
