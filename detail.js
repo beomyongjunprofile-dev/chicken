@@ -29,12 +29,14 @@ function inspectStrokes(target, strokes, direction, resample) {
     const across = p => -(p[0]-mx) * u[1] + (p[1]-my) * u[0];
     return { u, along, across };
   }
-  // 양 끝을 이은 선에서 가장 멀리 벗어난 정도 (길이 대비)
+  // 양 끝을 이은 선에서 벗어난 폭 (길이 대비)
   function bow(pts, ax) {
     const sorted = [...pts].sort((a, b) => ax.along(a) - ax.along(b));
     const a = sorted[0], b = sorted[sorted.length - 1], len = dist(a, b);
     // 짧은 획은 작은 떨림도 비율이 커지므로 길이를 최소 0.25로 본다.
-    return Math.max(...sorted.map(p => Math.abs((b[0]-a[0]) * (a[1]-p[1]) - (a[0]-p[0]) * (b[1]-a[1])) / len)) / Math.max(len, 0.25);
+    // 왼쪽으로 벗어난 최대치와 오른쪽 최대치를 합쳐, 한쪽 휨과 구불거림을 모두 잡는다.
+    const side = sorted.map(p => ((b[0]-a[0]) * (a[1]-p[1]) - (a[0]-p[0]) * (b[1]-a[1])) / len);
+    return (Math.max(0, ...side) - Math.min(0, ...side)) / Math.max(len, 0.25);
   }
 
   const lines = strokes.map(s => resample([s]));
@@ -65,7 +67,7 @@ function inspectStrokes(target, strokes, direction, resample) {
         : `${name}이 아래로 갈수록 ${off > 0 ? '오른쪽' : '왼쪽'}으로 ${Math.round(Math.abs(off))}° 밀려요`,
     });
     const extra = bow(seg, ax) - bow(match, want);
-    if (extra > 0.018) issues.push({ cost:Math.min(18, (extra - 0.018) * 550), seg, tip:`${name}이 휘었어요. 한 번에 곧게 그어 보세요` });
+    if (extra > 0.018) issues.push({ cost:Math.min(18, (extra - 0.018) * 550), seg, tip:`${name}이 휘거나 흔들렸어요. 한 번에 곧게 그어 보세요` });
     const tlo = Math.min(...match.map(ax.along)), thi = Math.max(...match.map(ax.along));
     const short = Math.max(0, lo - tlo) + Math.max(0, thi - hi);
     if (short > 0.022) issues.push({ cost:Math.min(15, (short - 0.022) * 260), seg, tip:`${name}이 짧게 끝났어요` });
@@ -83,11 +85,29 @@ function inspectStrokes(target, strokes, direction, resample) {
         for (const p of other) { const d = dist(end, p); if (d < gap) { gap = d; best = p; } }
       });
       if (!best || gap < 0.038 || gap > 0.13) continue;   // 0.038: 획 굵기 안쪽이면 닿은 것
-      const between = [0.25, 0.5, 0.75].map(k => [end[0] + (best[0] - end[0]) * k, end[1] + (best[1] - end[1]) * k]);
-      if (between.some(p => nearTarget(p) > 0.028) || seen.some(p => dist(p, end) < 0.08)) continue;
+      const steps = Math.ceil(gap / 0.006);
+      const between = Array.from({ length:steps - 1 }, (_, n) => { const k = (n + 1) / steps; return [end[0] + (best[0] - end[0]) * k, end[1] + (best[1] - end[1]) * k]; });
+      if (between.some(p => nearTarget(p) > 0.018) || seen.some(p => dist(p, end) < 0.08)) continue;
       seen.push(end);
       issues.push({ cost:Math.min(18, 9 + (gap - 0.03) * 180), at:[(end[0] + best[0]) / 2, (end[1] + best[1]) / 2],
         tip:`${where(end)} 모서리가 벌어졌어요. 끝까지 닿게 써 주세요` });
+    }
+  });
+
+  // 만나야 할 곳을 지나 삐져나온 끝: 획 끝 가까이에서 다른 획을 가로지르고, 그 바깥은 본보기에 없다.
+  lines.forEach((pts, i) => {
+    for (const path of [pts, [...pts].reverse()]) {
+      let length = 0, tail = 0, closest = 9;
+      for (let n = 0; n < path.length && length < 0.06; n++) {
+        if (n) length += dist(path[n], path[n-1]);
+        lines.forEach((other, j) => {
+          if (i !== j) for (const q of other) { const d = dist(path[n], q); if (d < closest) { closest = d; tail = length; } }
+        });
+      }
+      const tip = path[0];
+      if (closest > 0.008 || tail < 0.011 || nearTarget(tip) < 0.01) continue;
+      issues.push({ cost:Math.min(16, 7 + (tail - 0.011) * 250), at:tip,
+        tip:`${where(tip)} 획이 선 밖으로 삐져나왔어요. 만나는 곳에서 멈춰 주세요` });
     }
   });
 
