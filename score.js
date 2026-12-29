@@ -139,14 +139,14 @@ const Score = (() => {
     const worst = [...off].sort((a, b) => a - b)[Math.floor(off.length * 0.9)];
     const shape = clamp((100 - Math.max(0, (mean(off) + mean(miss)) / 2 - 0.008) * 1700 - Math.max(0, worst - 0.025) * 500) * coverage);
     const angle = angleError(target, strokes, move);
-    const line = angle === null ? shape : clamp(100 - Math.max(0, angle - 4) * 5);
+    const line = angle === null ? shape : clamp(100 - Math.max(0, angle - 3) * 6);
     const size = clamp(100 - Math.max(0, Math.abs(Math.log(1 / k)) - 0.08) * 160);
     const dx = uc[0] - tc[0], dy = uc[1] - tc[1];
     const position = clamp(100 - Math.max(0, Math.hypot(dx, dy) - 0.03) * 500);
     // 가중 평균에 더해, 모양이나 선이 나쁘면 총점이 그보다 많이 높지 않게 막는다.
     const detail = inspectStrokes(target, strokes.map(s => s.map(move)), direction, resample);
     const finish = detail.score;
-    const total = clamp(Math.min(shape * 0.25 + line * 0.2 + finish * 0.45 + size * 0.05 + position * 0.05, line + 20, shape + 20, finish + 25));
+    const total = clamp(Math.min(shape * 0.2 + line * 0.15 + finish * 0.55 + size * 0.05 + position * 0.05, line + 15, shape + 15, finish + 8));
 
     const tips = [];
     if (coverage < 0.85) tips.push('빠지거나 짧은 획이 있어요');

@@ -61,16 +61,16 @@ function inspectStrokes(target, strokes, direction, resample) {
     // 화면은 y가 아래로 커지므로 가로획은 부호를 뒤집어 "올라가면 +"
     const angle = u => horizontal ? -Math.atan2(u[1], u[0]) * 180 / Math.PI : Math.atan2(u[0], u[1]) * 180 / Math.PI;
     const off = angle(ax.u) - angle(want.u);
-    if (Math.abs(off) > 2) issues.push({
-      cost:Math.min(18, (Math.abs(off) - 2) * (horizontal && off < 0 ? 3.5 : 2.8)), seg,
+    if (Math.abs(off) > 2.2) issues.push({
+      cost:Math.min(22, (Math.abs(off) - 2.2) * (horizontal && off < 0 ? 4 : 3.4)), seg,
       tip:horizontal ? `${name}을 ${Math.round(Math.abs(off))}° 더 ${off < 0 ? '올려' : '눕혀'} 주세요`
         : `${name}이 아래로 갈수록 ${off > 0 ? '오른쪽' : '왼쪽'}으로 ${Math.round(Math.abs(off))}° 밀려요`,
     });
     const extra = bow(seg, ax) - bow(match, want);
-    if (extra > 0.018) issues.push({ cost:Math.min(18, (extra - 0.018) * 550), seg, tip:`${name}이 휘거나 흔들렸어요. 한 번에 곧게 그어 보세요` });
+    if (extra > 0.018) issues.push({ cost:Math.min(18, 4 + (extra - 0.018) * 500), seg, tip:`${name}이 휘거나 흔들렸어요. 한 번에 곧게 그어 보세요` });
     const tlo = Math.min(...match.map(ax.along)), thi = Math.max(...match.map(ax.along));
     const short = Math.max(0, lo - tlo) + Math.max(0, thi - hi);
-    if (short > 0.022) issues.push({ cost:Math.min(15, (short - 0.022) * 260), seg, tip:`${name}이 짧게 끝났어요` });
+    if (short > 0.018) issues.push({ cost:Math.min(18, 3 + (short - 0.018) * 320), seg, tip:`${name}이 짧게 끝났어요` });
   }
 
   // 본보기에서는 이어지는데 벌어진 곳: 획 끝에서 다른 획까지의 틈이 본보기 선 위에 있는지
@@ -89,7 +89,7 @@ function inspectStrokes(target, strokes, direction, resample) {
       const between = Array.from({ length:steps - 1 }, (_, n) => { const k = (n + 1) / steps; return [end[0] + (best[0] - end[0]) * k, end[1] + (best[1] - end[1]) * k]; });
       if (between.some(p => nearTarget(p) > 0.018) || seen.some(p => dist(p, end) < 0.08)) continue;
       seen.push(end);
-      issues.push({ cost:Math.min(18, 9 + (gap - 0.03) * 180), at:[(end[0] + best[0]) / 2, (end[1] + best[1]) / 2],
+      issues.push({ cost:Math.min(22, 12 + (gap - 0.038) * 200), at:[(end[0] + best[0]) / 2, (end[1] + best[1]) / 2],
         tip:`${where(end)} 모서리가 벌어졌어요. 끝까지 닿게 써 주세요` });
     }
   });
@@ -106,12 +106,12 @@ function inspectStrokes(target, strokes, direction, resample) {
       }
       const tip = path[0];
       if (closest > 0.008 || tail < 0.011 || nearTarget(tip) < 0.01) continue;
-      issues.push({ cost:Math.min(16, 7 + (tail - 0.011) * 250), at:tip,
+      issues.push({ cost:Math.min(20, 9 + (tail - 0.011) * 300), at:tip,
         tip:`${where(tip)} 획이 선 밖으로 삐져나왔어요. 만나는 곳에서 멈춰 주세요` });
     }
   });
 
   issues.sort((a, b) => b.cost - a.cost);
-  const score = Math.round(Math.max(0, 100 - issues.reduce((a, v) => a + v.cost, 0) * 0.7));
+  const score = Math.round(Math.max(0, 100 - issues.reduce((a, v, i) => a + v.cost * Math.max(0.2, 1 - i * 0.2), 0)));   // 뒤쪽 지적일수록 덜 깎는다
   return { score, issues };
 }
