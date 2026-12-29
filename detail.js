@@ -4,6 +4,8 @@
 function inspectStrokes(target, strokes, direction, resample) {
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const issues = [];
+  let slack = 0;   // 지적할 만큼은 아닌 작은 흠의 합
+  const little = (v, from, to) => Math.max(0, Math.min(v, to) - from) / (to - from);   // 0~1
   const where = ([x, y]) => (x < 0.4 ? '왼쪽' : x > 0.6 ? '오른쪽' : '가운데') + (y < 0.4 ? ' 위' : y > 0.6 ? ' 아래' : '');
 
   // 꺾이는 곳에서 나눠 곧은 조각으로 만든다.
@@ -86,8 +88,10 @@ function inspectStrokes(target, strokes, direction, resample) {
     });
     const extra = bow(seg, ax) - bow(match, want);
     if (extra > 0.018) issues.push({ cost:Math.min(18, 4 + (extra - 0.018) * 450), seg, tip:`${name}이 휘거나 흔들렸어요. 한 번에 곧게 그어 보세요` });
+    slack += little(Math.abs(off), 0.8, free) + little(extra, 0.004, 0.018);
     const tlo = Math.min(...match.map(ax.along)), thi = Math.max(...match.map(ax.along));
     const short = Math.max(0, lo - tlo) + Math.max(0, thi - hi);
+    slack += little(short, 0.004, 0.018);
     if (short > 0.018) issues.push({ cost:Math.min(18, 3 + (short - 0.018) * 320), seg, tip:`${name}이 짧게 끝났어요` });
   }
 
@@ -130,6 +134,6 @@ function inspectStrokes(target, strokes, direction, resample) {
   });
 
   issues.sort((a, b) => b.cost - a.cost);
-  const score = Math.round(Math.max(0, 100 - issues.reduce((a, v, i) => a + v.cost * Math.max(0.2, 1 - i * 0.2), 0)));   // 뒤쪽 지적일수록 덜 깎는다
+  const score = Math.round(Math.max(0, 100 - Math.max(Math.min(15, slack * 5), issues.reduce((a, v, i) => a + v.cost * Math.max(0.2, 1 - i * 0.2), 0))));   // 뒤쪽 지적일수록 덜 깎는다
   return { score, issues };
 }
