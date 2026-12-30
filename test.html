@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>오늘의 치킨</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="app.css">
+<style>
+  .tabs button, .modes button { min-width:96px; }
+  .fonts { width:min(760px, 100%); display:flex; flex-direction:column; gap:10px; }
+  .fonts h2 { font-size:15px; font-weight:400; color:var(--sub); margin:6px 0 0; text-align:left; }
+  .three { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+  .three button { display:flex; flex-direction:column; align-items:center; gap:2px; padding:10px 6px; min-width:0; }
+  .three b { font-size:30px; font-weight:400; line-height:1.5; white-space:nowrap; }
+  .three small { font:13px/1.3 system-ui, sans-serif; color:var(--sub); }
+  button:disabled { opacity:.4; cursor:default; }
+  .three button.full { border-color:var(--accent); border-width:3px; }
+  #write { justify-content:flex-start; gap:8px; padding:48px 8px 12px; }
+  #prompt { font-size:24px; max-width:96vw; }
+  #pad { background:var(--card); max-width:100%; }
+  #msg { color:var(--warn); min-height:1.5em; font-size:15px; }
+</style>
+</head>
+<body>
+<a class="home" href="./">← 처음</a>
+
+<main id="setup">
+  <h1>새 글씨 시험</h1>
+  <p class="sub">문장을 통째로 따라 써요. 글꼴 하나에 세 문장이에요.</p>
+  <div class="row tabs" id="tabs"></div>
+  <div class="row modes" id="modes" aria-label="가이드 진하기"></div>
+  <div class="fonts" id="fonts"></div>
+  <p id="note" class="sub" role="status"></p>
+  <div class="row">
+    <button id="save" class="primary">결과 파일 저장</button>
+    <button id="share" hidden>결과 파일 보내기</button>
+  </div>
+  <button id="wipe" class="sub">모두 지우기</button>
+</main>
+
+<main id="write" hidden>
+  <p class="sub" id="where"></p>
+  <p id="prompt"></p>
+  <canvas id="pad" class="pad" aria-label="문장 쓰기 칸"></canvas>
+  <p id="msg" role="status"></p>
+  <div class="row">
+    <button id="back">글꼴 고르기</button>
+    <button id="undo">한 획 취소</button>
+    <button id="clear">지우기</button>
+    <button id="next" class="primary">다 썼어요</button>
+  </div>
+</main>
+
+<script src="common.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const LANGS = {
+  ko: { name:'한국어', sample:'가나다', sentences:['다람쥐 헌 쳇바퀴에 타고파', '밝은 달빛 아래 꽃잎이 흩날린다', '넓은 하늘에 흰 구름 몇 점'],
+        fonts:{ serif:['Noto Serif KR', 'Nanum Myeongjo', 'Gowun Batang'], sans:['Noto Sans KR', 'Nanum Gothic', 'Gowun Dodum'], hand:['Nanum Pen Script', 'Gaegu', 'Hi Melody'] } },
+  en: { name:'English', sample:'Quiet', sentences:['The quick brown fox jumps over the lazy dog.', 'Queen Zoe mixed up five big jars of honey.', 'A minimum of warm wool will do, Vivian.'],
+        fonts:{ serif:['EB Garamond', 'Lora', 'Libre Baskerville'], sans:['Inter', 'Open Sans', 'Lato'], hand:['Playwrite US Trad', 'Dancing Script', 'Parisienne'] } },
+  ja: { name:'日本語', sample:'永あ美', sentences:['今日はいい天気ですね。', '毎朝七時に日本語を勉強します。', '雨上がりの空に美しい虹が出た。'],
+        fonts:{ serif:['Noto Serif JP', 'Shippori Mincho', 'Zen Old Mincho'], sans:['Noto Sans JP', 'M PLUS 1p', 'Zen Kaku Gothic New'], hand:['Klee One', 'Yomogi', 'Zen Kurenaido'] } },
+};
+const CATS = { serif:'세리프', sans:'산세리프', hand:'손글씨체' };
+const MODES = { bold:['진하게', 0.22], faint:['흐리게', 0.1], none:['없이', 0] };
+const PEN = 0.05;   // 펜 굵기 (글자 크기에 대한 비율)
+const KEY = 'chicken-test-v1';
+
+let store = { lang:'ko', mode:'bold', records:{} };
+try { store = Object.assign(store, JSON.parse(localStorage.getItem(KEY))); } catch (e) {}
+function persist() {
+  try { localStorage.setItem(KEY, JSON.stringify(store)); return true; }
+  catch (e) { $('msg').textContent = $('note').textContent = '저장 공간이 꽉 찼어요. 결과 파일을 저장한 뒤 모두 지워 주세요.'; return false; }
+}
+
+const pad = $('pad'), ctx = pad.getContext('2d');
+let job = null;          // 지금 쓰는 문장: { key, cat, font, index, record }
+let current = null, penSeen = false, opening = 0;
+const sheets = {};
+
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const keyOf = (lang, font, mode, i) => [lang, font, mode, i].join('|');
+const doneCount = (lang, font, mode) => LANGS[lang].sentences.filter((_, i) => store.records[keyOf(lang, font, mode, i)]?.done).length;
+
+function sheet(family) {
+  return sheets[family] ||= new Promise((ok, fail) => {
+    const l = document.createElement('link');
+    l.rel = 'stylesheet';
+    l.href = 'https://fonts.googleapis.com/css2?family=' + family.replaceAll(' ', '+') + '&display=swap';
+    l.onload = ok;
+    l.onerror = () => { delete sheets[family]; l.remove(); fail(new Error('font')); };
+    document.head.append(l);
+  });
+}
+
+function button(text, on, click) {
+  const b = document.createElement('button');
+  b.textContent = text; b.onclick = click;
+  b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+  return b;
+}
+
+function setup() {
+  opening++; job = null; current = null;
+  $('write').hidden = true; $('setup').hidden = false;
+  const { lang, mode } = store;
+  $('tabs').replaceChildren(...Object.entries(LANGS).map(([id, l]) => button(l.name, id === lang, () => { store.lang = id; persist(); setup(); })));
+  $('modes').replaceChildren(...Object.entries(MODES).map(([id, [name]]) => button('가이드 ' + name, id === mode, () => { store.mode = id; persist(); setup(); })));
+  $('fonts').replaceChildren(...Object.entries(CATS).flatMap(([cat, label]) => {
+    const h = document.createElement('h2');
+    h.textContent = lang === 'en' && cat === 'hand' ? '손글씨체 (필기체)' : label;
+    const row = document.createElement('div');
+    row.className = 'three';
+    row.append(...LANGS[lang].fonts[cat].map(font => {
+      sheet(font).catch(() => {});
+      const b = document.createElement('button'), big = document.createElement('b'), small = document.createElement('small');
+      const n = doneCount(lang, font, mode);
+      big.textContent = LANGS[lang].sample; big.style.fontFamily = `"${font}"`;
+      small.textContent = `${font} · ${n}/3`;
+      b.classList.toggle('full', n === 3);
+      b.append(big, small);
+      b.onclick = () => open(cat, font, LANGS[lang].sentences.findIndex((_, i) => !store.records[keyOf(lang, font, mode, i)]?.done));
+      return b;
+    }));
+    return [h, row];
+  }));
+  const total = Object.values(store.records).filter(r => r.done).length;
+  $('save').disabled = $('share').disabled = !total;
+  $('save').textContent = total ? `결과 파일 저장 (${total}문장)` : '결과 파일 저장';
+  window.scrollTo(0, 0);
+}
+
+// 문장을 칸에 맞는 가장 큰 글자로 나눠 담는다.
+function layout(lang, font, sentence) {
+  const W = Math.floor(Math.min(window.innerWidth - 20, 1180));
+  const H = Math.floor(Math.max(260, window.innerHeight - 230));
+  const units = lang === 'ja' ? [...sentence] : sentence.split(/(?<= )/);
+  const factor = lang === 'en' ? 1.7 : 1.45;
+  const probe = document.createElement('canvas').getContext('2d');
+  let best = null;
+  for (let size = 220; size >= 30; size -= 2) {
+    probe.font = `${size}px "${font}"`;
+    const whole = probe.measureText(sentence);
+    const lineHeight = Math.max(size * factor, (whole.actualBoundingBoxAscent + whole.actualBoundingBoxDescent) * 1.12);
+    const lines = [''];
+    let fits = true;
+    for (const u of units) {
+      const next = lines[lines.length - 1] + u;
+      if (probe.measureText(next.trimEnd()).width <= W - 32) lines[lines.length - 1] = next;
+      else if (probe.measureText(u.trimEnd()).width <= W - 32) lines.push(u);
+      else fits = false;
+    }
+    best = { size, lines, lineHeight, probe, whole };
+    if (fits && lines.length * lineHeight <= H) break;
+  }
+  const { size, lines, lineHeight, whole } = best;
+  probe.font = `${size}px "${font}"`;
+  const up = whole.actualBoundingBoxAscent, down = whole.actualBoundingBoxDescent;
+  // 칸 높이는 문장이 바뀌어도 같게: 버튼이 움직이지 않는다.
+  const height = Math.max(H, Math.ceil(lines.length * lineHeight)), pad0 = (height - lines.length * lineHeight) / 2;
+  const r = v => Math.round(v * 10) / 10;
+  return { w:W, h:height, em:size, xHeight:r(probe.measureText('x').actualBoundingBoxAscent), lines:lines.map((raw, n) => {
+    const text = raw.trimEnd(), width = probe.measureText(text).width;
+    const x = (W - width) / 2, top = pad0 + n * lineHeight, base = top + (lineHeight - up - down) / 2 + up;
+    const chars = [];
+    let before = '';
+    for (const ch of text) {
+      const left = x + probe.measureText(before).width;
+      before += ch;
+      if (ch === ' ') continue;
+      const m = probe.measureText(ch);
+      chars.push({ ch, x0:r(left), x1:r(x + probe.measureText(before).width),
+        ink:[r(left - m.actualBoundingBoxLeft), r(base - m.actualBoundingBoxAscent), r(left + m.actualBoundingBoxRight), r(base + m.actualBoundingBoxDescent)] });
+    }
+    return { text, x:r(x), base:r(base), top:r(top), bottom:r(top + lineHeight), chars };
+  }) };
+}
+
+function draw() {
+  if (!job) return;
+  const { record } = job, box = record.layout;
+  const shown = Math.min(box.w, window.innerWidth - 20);
+  const k = shown / box.w, dpr = window.devicePixelRatio || 1;
+  pad.style.width = shown + 'px'; pad.style.height = box.h * k + 'px';
+  pad.width = Math.round(shown * dpr); pad.height = Math.round(box.h * k * dpr);
+  ctx.setTransform(k * dpr, 0, 0, k * dpr, 0, 0);
+  const rule = (y, dash) => { ctx.setLineDash(dash); ctx.beginPath(); ctx.moveTo(12, y); ctx.lineTo(box.w - 12, y); ctx.stroke(); };
+  ctx.strokeStyle = css('--line'); ctx.lineWidth = 1.5;
+  for (const line of box.lines) {
+    if (record.lang === 'en') { rule(line.base, []); rule(line.base - box.xHeight, [8, 8]); }
+    else if (record.guide === 'none') {
+      ctx.setLineDash([8, 8]);
+      for (const c of line.chars) ctx.strokeRect(c.x0, line.base - box.em * 0.92, c.x1 - c.x0, box.em * 1.12);
+    }
+  }
+  ctx.setLineDash([]);
+  if (MODES[record.guide][1]) {
+    // 따로 그린 뒤 한 번에 옅게 얹어야 필기체의 겹친 부분이 진해지지 않는다.
+    const under = document.createElement('canvas'), g = under.getContext('2d');
+    under.width = pad.width; under.height = pad.height;
+    g.setTransform(k * dpr, 0, 0, k * dpr, 0, 0);
+    g.fillStyle = css('--ink'); g.font = `${box.em}px "${record.font}"`; g.textBaseline = 'alphabetic';
+    for (const line of box.lines) g.fillText(line.text, line.x, line.base);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = MODES[record.guide][1]; ctx.drawImage(under, 0, 0); ctx.restore();
+  }
+  ctx.strokeStyle = ctx.fillStyle = css('--ink'); ctx.lineCap = ctx.lineJoin = 'round';
+  const width = p => box.em * PEN * (0.75 + 0.5 * p);
+  for (const s of record.strokes) {
+    const pts = s.points;
+    if (pts.length === 1) { ctx.beginPath(); ctx.arc(pts[0][0], pts[0][1], width(pts[0][2]) / 2, 0, 7); ctx.fill(); }
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineWidth = width(pts[i][2]); ctx.beginPath();
+      ctx.moveTo(pts[i-1][0], pts[i-1][1]); ctx.lineTo(pts[i][0], pts[i][1]); ctx.stroke();
+    }
+  }
+}
+
+async function open(cat, font, index) {
+  const { lang, mode } = store;
+  if (index < 0) index = 0;
+  const sentence = LANGS[lang].sentences[index], key = keyOf(lang, font, mode, index);
+  const mine = ++opening;
+  job = null; current = null;
+  $('setup').hidden = true; $('write').hidden = false;
+  $('where').textContent = `${LANGS[lang].name} · ${CATS[cat]} · ${font} · ${index + 1}/3 문장 · 가이드 ${MODES[mode][0]}`;
+  $('prompt').textContent = sentence; $('prompt').style.fontFamily = `"${font}"`;
+  $('msg').textContent = '글꼴을 불러오는 중이에요';
+  pad.hidden = true;
+  try {
+    await sheet(font);
+    const faces = await document.fonts.load(`60px "${font}"`, sentence + 'x');
+    if (!faces.length) throw new Error('font');
+  } catch (e) {
+    if (mine === opening) $('msg').textContent = '글꼴을 못 불러왔어요. 인터넷을 확인하고 다시 골라 주세요.';
+    return;
+  }
+  if (mine !== opening) return;
+  let record = store.records[key];
+  if (!record || !record.strokes.length) record = { lang, category:cat, font, guide:mode, index, sentence, penWidth:PEN, layout:null, strokes:[], done:false };
+  pad.hidden = false; $('msg').textContent = '';
+  record.layout = record.strokes.length ? record.layout : layout(lang, font, sentence);
+  job = { key, cat, font, index, record };
+  window.scrollTo(0, 0);
+  draw();
+}
+
+function point(e) {
+  const r = pad.getBoundingClientRect(), k = job.record.layout.w / pad.clientWidth;
+  const one = v => Math.round(v * 10) / 10;
+  if (!job.start) job.start = performance.now() - (job.record.strokes.at(-1)?.points.at(-1)[3] ?? 0);
+  return [one((e.clientX - r.left - pad.clientLeft) * k), one((e.clientY - r.top - pad.clientTop) * k),
+    e.pointerType === 'pen' && e.pressure > 0 ? Math.round(e.pressure * 100) / 100 : 0.5,
+    Math.round(performance.now() - job.start), e.tiltX || 0, e.tiltY || 0];
+}
+pad.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'pen') penSeen = true;
+  if (!job || (penSeen && e.pointerType === 'touch') || current || e.button > 0) return;
+  e.preventDefault();
+  try { pad.setPointerCapture(e.pointerId); } catch (err) {}
+  current = { id:e.pointerId, stroke:{ pointer:e.pointerType, points:[point(e)] } };
+  job.record.strokes.push(current.stroke); job.record.done = false;
+  $('msg').textContent = ''; draw();
+});
+pad.addEventListener('pointermove', e => {
+  if (!job || !current || e.pointerId !== current.id) return;
+  const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  for (const ev of list.length ? list : [e]) {
+    const p = point(ev), pts = current.stroke.points, last = pts[pts.length - 1];
+    if (Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.8) pts.push(p);
+  }
+  draw();
+});
+function keep() { if (job) { store.records[job.key] = job.record; persist(); } }
+for (const t of ['pointerup', 'pointercancel']) pad.addEventListener(t, e => { if (current && e.pointerId === current.id) { current = null; keep(); } });
+for (const t of ['touchstart', 'touchmove']) pad.addEventListener(t, e => e.preventDefault(), { passive:false });
+
+$('undo').onclick = () => { if (!job) return; current = null; job.record.strokes.pop(); job.record.done = false; job.start = 0; keep(); draw(); };
+$('clear').onclick = () => {
+  if (!job) return;
+  current = null; job.record.strokes = []; job.record.done = false; job.start = 0;
+  job.record.layout = layout(job.record.lang, job.font, job.record.sentence);
+  keep(); draw();
+};
+$('next').onclick = () => {
+  if (!job) return;
+  if (!job.record.strokes.length) return void ($('msg').textContent = '먼저 칸에 써 주세요.');
+  job.record.done = true; keep();
+  Streak.mark();
+  const { cat, font } = job, { lang, mode } = store;
+  const next = LANGS[lang].sentences.findIndex((_, i) => !store.records[keyOf(lang, font, mode, i)]?.done);
+  if (next >= 0) return void open(cat, font, next);
+  setup();
+  $('note').textContent = `${font} 세 문장을 다 썼어요. 다른 글꼴을 고르거나 결과 파일을 저장하세요.`;
+};
+$('back').onclick = () => { $('note').textContent = ''; setup(); };
+
+function file() {
+  const data = { app:'chicken-test', version:1, pointFormat:['x', 'y', 'pressure', 'ms', 'tiltX', 'tiltY'],
+    device:{ agent:navigator.userAgent, width:screen.width, height:screen.height, ratio:window.devicePixelRatio },
+    records:Object.values(store.records).filter(r => r.done) };
+  return new File([JSON.stringify(data)], 'chicken-test.json', { type:'application/json' });
+}
+$('save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file()); a.download = 'chicken-test.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+$('share').onclick = () => navigator.share({ files:[file()] }).catch(() => {});
+try { $('share').hidden = !navigator.canShare?.({ files:[new File(['{}'], 'a.json', { type:'application/json' })] }); } catch (e) {}
+
+let armed = 0;
+$('wipe').onclick = () => {
+  if (Date.now() - armed > 4000) {
+    armed = Date.now(); $('wipe').textContent = '한 번 더 누르면 쓴 글씨가 모두 지워져요';
+    setTimeout(() => $('wipe').textContent = '모두 지우기', 4000);
+    return;
+  }
+  armed = 0; $('wipe').textContent = '모두 지우기';
+  store.records = {}; persist(); $('note').textContent = ''; setup();
+};
+window.addEventListener('resize', () => {
+  if (!job) return;
+  if (!job.record.strokes.length) job.record.layout = layout(job.record.lang, job.font, job.record.sentence);
+  draw();
+});
+setup();
+</script>
+</body>
+</html>
