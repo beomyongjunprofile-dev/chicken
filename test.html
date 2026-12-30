@@ -17,6 +17,11 @@
   .three small { font:13px/1.3 system-ui, sans-serif; color:var(--sub); }
   button:disabled { opacity:.4; cursor:default; }
   .three button.full { border-color:var(--accent); border-width:3px; }
+  .list { width:min(760px, 100%); display:flex; flex-direction:column; gap:6px; }
+  .list button { text-align:left; min-height:44px; padding:6px 14px; font-size:16px; border-radius:10px; }
+  .list button.full { color:var(--sub); }
+  #result { width:min(900px, 96vw); font-size:clamp(28px, 5vw, 46px); line-height:1.6; word-break:keep-all; }
+  #result p { margin:0; }
   #write { justify-content:flex-start; gap:8px; padding:48px 8px 12px; }
   #prompt { font-size:24px; max-width:96vw; }
   #pad { background:var(--card); max-width:100%; }
@@ -28,16 +33,30 @@
 
 <main id="setup">
   <h1>새 글씨 시험</h1>
-  <p class="sub">문장을 통째로 따라 써요. 글꼴 하나에 세 문장이에요.</p>
-  <div class="row tabs" id="tabs"></div>
-  <div class="row modes" id="modes" aria-label="가이드 진하기"></div>
+  <p class="sub">한국어·English·日本語 15문장을 이어 쓰면 폰트 파일 하나가 나와요. 중간에 닫아도 이어서 쓸 수 있어요.</p>
   <div class="fonts" id="fonts"></div>
+  <div class="row modes" id="modes" aria-label="가이드 진하기"></div>
   <p id="note" class="sub" role="status"></p>
   <div class="row">
-    <button id="save" class="primary">결과 파일 저장</button>
-    <button id="share" hidden>결과 파일 보내기</button>
+    <button id="start" class="primary">쓰기 시작</button>
+    <button id="make">지금까지 쓴 걸로 폰트 만들기</button>
   </div>
+  <div class="list" id="list"></div>
   <button id="wipe" class="sub">모두 지우기</button>
+</main>
+
+<main id="done" hidden>
+  <p id="summary" class="sub"></p>
+  <div id="result"></div>
+  <div class="row">
+    <button id="save" class="primary">폰트 저장 (파일 1개)</button>
+  </div>
+  <div id="after" class="row" hidden>
+    <button id="send" class="primary"></button>
+  </div>
+  <p id="sent" class="sub" role="status"></p>
+  <p class="sub">폰트 파일에는 쓴 획의 좌표와 시간, 기기 화면 정보가 함께 담겨요.</p>
+  <button id="home">문장 고쳐 쓰기</button>
 </main>
 
 <main id="write" hidden>
@@ -46,7 +65,7 @@
   <canvas id="pad" class="pad" aria-label="문장 쓰기 칸"></canvas>
   <p id="msg" role="status"></p>
   <div class="row">
-    <button id="back">글꼴 고르기</button>
+    <button id="back">목록</button>
     <button id="undo">한 획 취소</button>
     <button id="clear">지우기</button>
     <button id="next" class="primary">다 썼어요</button>
@@ -54,23 +73,28 @@
 </main>
 
 <script src="common.js"></script>
+<script src="core.js?v=5"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
+const T = window.Chicken;
 const LANGS = {
-  ko: { name:'한국어', sample:'가나다', sentences:['다람쥐 헌 쳇바퀴에 타고파', '밝은 달빛 아래 꽃잎이 흩날린다', '넓은 하늘에 흰 구름 몇 점'],
-        fonts:{ serif:['Noto Serif KR', 'Nanum Myeongjo', 'Gowun Batang'], sans:['Noto Sans KR', 'Nanum Gothic', 'Gowun Dodum'], hand:['Nanum Pen Script', 'Gaegu', 'Hi Melody'] } },
-  en: { name:'English', sample:'Quiet', sentences:['The quick brown fox jumps over the lazy dog.', 'Queen Zoe mixed up five big jars of honey.', 'A minimum of warm wool will do, Vivian.'],
-        fonts:{ serif:['EB Garamond', 'Lora', 'Libre Baskerville'], sans:['Inter', 'Open Sans', 'Lato'], hand:['Playwrite US Trad', 'Dancing Script', 'Parisienne'] } },
-  ja: { name:'日本語', sample:'永あ美', sentences:['今日はいい天気ですね。', '毎朝七時に日本語を勉強します。', '雨上がりの空に美しい虹が出た。'],
-        fonts:{ serif:['Noto Serif JP', 'Shippori Mincho', 'Zen Old Mincho'], sans:['Noto Sans JP', 'M PLUS 1p', 'Zen Kaku Gothic New'], hand:['Klee One', 'Yomogi', 'Zen Kurenaido'] } },
+  ko: { name:'한국어', sentences:['다람쥐 헌 쳇바퀴에 타고파', '밝은 달빛 아래 꽃잎이 흩날린다', '넓은 하늘에 흰 구름 몇 점', '얘야 왜 웬 외투를 뒤집어 썼니', '여우와 의논한 뒤 휴일에 예쁜 병원에 가요'] },
+  en: { name:'English', sentences:['The quick brown fox jumps over the lazy dog.', 'Queen Zoe mixed up five big jars of honey.', 'A minimum of warm wool will do, Vivian.', 'ABCDEFGHIJKLM NOPQRSTUVWXYZ', '0123456789 ? !'] },
+  ja: { name:'日本語', sentences:['今日はいい天気ですね。', '毎朝七時に日本語を勉強します。', '雨上がりの空に美しい虹が出た。', 'いろはにほへとちりぬるをわかよたれそつねならむ', 'うゐのおくやまけふこえてあさきゆめみしゑひもせすん'] },
 };
-const CATS = { serif:'세리프', sans:'산세리프', hand:'손글씨체' };
+const ALL = Object.entries(LANGS).flatMap(([lang, l]) => l.sentences.map((sentence, index) => ({ lang, sentence, index, id:lang + index })));
+const CATS = { hand:'손글씨체 (영어는 필기체)', serif:'세리프', sans:'산세리프' };
+const SETS = {
+  hand:[{ ko:'Nanum Pen Script', en:'Playwrite US Trad', ja:'Klee One' }, { ko:'Gaegu', en:'Dancing Script', ja:'Yomogi' }, { ko:'Hi Melody', en:'Parisienne', ja:'Zen Kurenaido' }],
+  serif:[{ ko:'Noto Serif KR', en:'EB Garamond', ja:'Noto Serif JP' }, { ko:'Nanum Myeongjo', en:'Lora', ja:'Shippori Mincho' }, { ko:'Gowun Batang', en:'Libre Baskerville', ja:'Zen Old Mincho' }],
+  sans:[{ ko:'Noto Sans KR', en:'Inter', ja:'Noto Sans JP' }, { ko:'Nanum Gothic', en:'Open Sans', ja:'M PLUS 1p' }, { ko:'Gowun Dodum', en:'Lato', ja:'Zen Kaku Gothic New' }],
+};
 const MODES = { bold:['진하게', 0.22], faint:['흐리게', 0.1], none:['없이', 0] };
 const PEN = 0.05;   // 펜 굵기 (글자 크기에 대한 비율)
-const KEY = 'chicken-test-v1';
+const KEY = 'chicken-test-v2';
 
-let store = { lang:'ko', mode:'bold', records:{} };
+let store = { cat:'hand', set:0, mode:'bold', records:{} };
 try { store = Object.assign(store, JSON.parse(localStorage.getItem(KEY))); } catch (e) {}
 function persist() {
   try { localStorage.setItem(KEY, JSON.stringify(store)); return true; }
@@ -83,8 +107,9 @@ let current = null, penSeen = false, opening = 0;
 const sheets = {};
 
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const keyOf = (lang, font, mode, i) => [lang, font, mode, i].join('|');
-const doneCount = (lang, font, mode) => LANGS[lang].sentences.filter((_, i) => store.records[keyOf(lang, font, mode, i)]?.done).length;
+const doneCount = () => ALL.filter(q => store.records[q.id]?.done).length;
+const nextMissing = () => ALL.findIndex(q => !store.records[q.id]?.done);
+let fontBytes = null, face = null, serial = 0, warned = '';
 
 function sheet(family) {
   return sheets[family] ||= new Promise((ok, fail) => {
@@ -104,34 +129,40 @@ function button(text, on, click) {
   return b;
 }
 
+function show(id) { for (const s of ['setup', 'write', 'done']) $(s).hidden = s !== id; window.scrollTo(0, 0); }
+
 function setup() {
-  opening++; job = null; current = null;
-  $('write').hidden = true; $('setup').hidden = false;
-  const { lang, mode } = store;
-  $('tabs').replaceChildren(...Object.entries(LANGS).map(([id, l]) => button(l.name, id === lang, () => { store.lang = id; persist(); setup(); })));
-  $('modes').replaceChildren(...Object.entries(MODES).map(([id, [name]]) => button('가이드 ' + name, id === mode, () => { store.mode = id; persist(); setup(); })));
+  opening++; job = null; current = null; show('setup');
+  $('modes').replaceChildren(...Object.entries(MODES).map(([id, [name]]) => button('가이드 ' + name, id === store.mode, () => { store.mode = id; persist(); setup(); })));
   $('fonts').replaceChildren(...Object.entries(CATS).flatMap(([cat, label]) => {
     const h = document.createElement('h2');
-    h.textContent = lang === 'en' && cat === 'hand' ? '손글씨체 (필기체)' : label;
+    h.textContent = label;
     const row = document.createElement('div');
     row.className = 'three';
-    row.append(...LANGS[lang].fonts[cat].map(font => {
-      sheet(font).catch(() => {});
-      const b = document.createElement('button'), big = document.createElement('b'), small = document.createElement('small');
-      const n = doneCount(lang, font, mode);
-      big.textContent = LANGS[lang].sample; big.style.fontFamily = `"${font}"`;
-      small.textContent = `${font} · ${n}/3`;
-      b.classList.toggle('full', n === 3);
+    row.append(...SETS[cat].map((set, i) => {
+      const on = store.cat === cat && store.set === i;
+      const b = button('', on, () => { store.cat = cat; store.set = i; persist(); setup(); });
+      const big = document.createElement('b'), small = document.createElement('small');
+      for (const [lang, text] of [['ko', '가'], ['en', 'Aa'], ['ja', 'あ']]) {
+        sheet(set[lang]).catch(() => {});
+        const s = document.createElement('span');
+        s.textContent = text + ' '; s.style.fontFamily = `"${set[lang]}"`; big.append(s);
+      }
+      small.textContent = Object.values(set).join(' · ');
       b.append(big, small);
-      b.onclick = () => open(cat, font, LANGS[lang].sentences.findIndex((_, i) => !store.records[keyOf(lang, font, mode, i)]?.done));
       return b;
     }));
     return [h, row];
   }));
-  const total = Object.values(store.records).filter(r => r.done).length;
-  $('save').disabled = $('share').disabled = !total;
-  $('save').textContent = total ? `결과 파일 저장 (${total}문장)` : '결과 파일 저장';
-  window.scrollTo(0, 0);
+  const n = doneCount();
+  $('start').textContent = n === 0 ? '쓰기 시작' : n < ALL.length ? `이어서 쓰기 (${n}/${ALL.length})` : '폰트 만들기';
+  $('make').hidden = n === 0 || n === ALL.length;
+  $('list').replaceChildren(...ALL.map((q, i) => {
+    const done = store.records[q.id]?.done;
+    const b = button(`${done ? '✓' : i + 1}  ${q.sentence}`, false, () => open(i));
+    b.classList.toggle('full', !!done);
+    return b;
+  }));
 }
 
 // 문장을 칸에 맞는 가장 큰 글자로 나눠 담는다.
@@ -192,7 +223,7 @@ function draw() {
   ctx.strokeStyle = css('--line'); ctx.lineWidth = 1.5;
   for (const line of box.lines) {
     if (record.lang === 'en') { rule(line.base, []); rule(line.base - box.xHeight, [8, 8]); }
-    else if (record.guide === 'none') {
+    if (record.guide === 'none') {
       ctx.setLineDash([8, 8]);
       for (const c of line.chars) ctx.strokeRect(c.x0, line.base - box.em * 0.92, c.x1 - c.x0, box.em * 1.12);
     }
@@ -219,14 +250,13 @@ function draw() {
   }
 }
 
-async function open(cat, font, index) {
-  const { lang, mode } = store;
-  if (index < 0) index = 0;
-  const sentence = LANGS[lang].sentences[index], key = keyOf(lang, font, mode, index);
+async function open(at) {
+  const q = ALL[at], { lang, sentence } = q;
+  const font = SETS[store.cat][store.set][lang];
   const mine = ++opening;
-  job = null; current = null;
-  $('setup').hidden = true; $('write').hidden = false;
-  $('where').textContent = `${LANGS[lang].name} · ${CATS[cat]} · ${font} · ${index + 1}/3 문장 · 가이드 ${MODES[mode][0]}`;
+  job = null; current = null; warned = '';
+  show('write');
+  $('where').textContent = `${at + 1} / ${ALL.length} · ${LANGS[lang].name} · ${font} · 가이드 ${MODES[store.mode][0]}`;
   $('prompt').textContent = sentence; $('prompt').style.fontFamily = `"${font}"`;
   $('msg').textContent = '글꼴을 불러오는 중이에요';
   pad.hidden = true;
@@ -239,13 +269,158 @@ async function open(cat, font, index) {
     return;
   }
   if (mine !== opening) return;
-  let record = store.records[key];
-  if (!record || !record.strokes.length) record = { lang, category:cat, font, guide:mode, index, sentence, penWidth:PEN, layout:null, strokes:[], done:false };
+  let record = store.records[q.id];
+  // 이미 쓴 문장은 그때의 글꼴과 배치 그대로 연다.
+  if (!record || !record.strokes.length)
+    record = { lang, category:store.cat, font, guide:store.mode, index:q.index, sentence, penWidth:PEN, layout:null, strokes:[], done:false };
+  else await sheet(record.font).then(() => document.fonts.load(`60px "${record.font}"`, sentence)).catch(() => {});
+  if (mine !== opening) return;
   pad.hidden = false; $('msg').textContent = '';
-  record.layout = record.strokes.length ? record.layout : layout(lang, font, sentence);
-  job = { key, cat, font, index, record };
-  window.scrollTo(0, 0);
+  record.layout = record.strokes.length ? record.layout : layout(lang, record.font, sentence);
+  job = { key:q.id, at, record };
   draw();
+}
+
+// ---------- 획을 글자에 나누기 ----------
+// 가이드를 따라 쓴 경우: 화면의 점마다 가장 가까운 가이드 글자가 무엇인지 지도를 만든다.
+// 기울어진 필기체는 글자 위쪽이 옆 칸으로 넘어가므로 칸 경계로는 나눌 수 없다.
+function inkMap(record, chars) {
+  const box = record.layout, k = 0.25, w = Math.ceil(box.w * k), h = Math.ceil(box.h * k);
+  const under = document.createElement('canvas');
+  under.width = w; under.height = h;
+  const g = under.getContext('2d', { willReadFrequently:true });
+  g.font = `${box.em * k}px "${record.font}"`;
+  const map = new Int16Array(w * h).fill(-1);
+  let queue = [], n = 0;
+  for (const line of box.lines) {
+    let before = '';
+    for (const ch of line.text) {
+      before += ch;
+      if (ch === ' ') continue;
+      g.clearRect(0, 0, w, h);
+      g.fillText(before, line.x * k, line.base * k);   // 앞 글자까지 그려야 필기체 모양이 같다
+      const alpha = g.getImageData(0, 0, w, h).data;
+      for (let i = 0; i < map.length; i++) if (map[i] < 0 && alpha[i * 4 + 3] > 90) { map[i] = n; queue.push(i); }
+      n++;
+    }
+  }
+  if (!queue.length) return null;
+  for (let at = 0; at < queue.length; at++) {
+    const i = queue[at], x = i % w;
+    for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w])
+      if (j >= 0 && j < map.length && map[j] < 0) { map[j] = map[i]; queue.push(j); }
+  }
+  const clamp = (v, max) => Math.min(max, Math.max(0, Math.round(v)));
+  return (x, y) => chars[map[clamp(y * k, h - 1) * w + clamp(x * k, w - 1)]];
+}
+
+// 획마다 어느 글자인지 정한다. 영어는 이어 쓴 획을 글자 경계에서 자른다.
+function split(record) {
+  const box = record.layout;
+  const chars = box.lines.flatMap(line => line.chars.map(c => ({ ...c, line, strokes:[] })));
+  const nearest = (line, x) => chars.filter(c => c.line === line)
+    .reduce((a, c) => { const d = Math.max(c.x0 - x, x - c.x1, 0) + Math.abs((c.x0 + c.x1) / 2 - x) * 0.001; return d < a.d ? { c, d } : a; }, { d:Infinity }).c;
+  const map = record.guide === 'none' ? null : inkMap(record, chars);   // 가이드가 없으면 그려 둔 칸이 기준
+  for (const s of record.strokes) {
+    const pts = s.points, y = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const line = box.lines.reduce((a, l) => Math.abs((l.top + l.bottom) / 2 - y) < Math.abs((a.top + a.bottom) / 2 - y) ? l : a);
+    const owner = pts.map(p => map ? map(p[0], p[1]) : nearest(line, p[0]));
+    const votes = new Map();
+    for (const c of owner) votes.set(c, (votes.get(c) || 0) + 1);
+    const [main, count] = [...votes].reduce((a, v) => v[1] > a[1] ? v : a);
+    if (record.lang !== 'en' || count >= pts.length * 0.75) { main.strokes.push(pts); continue; }
+    // 잠깐 스치고 지나간 구간은 앞 글자에 붙인다
+    const runs = [];
+    for (let i = 0; i < pts.length; i++) {
+      const last = runs[runs.length - 1];
+      if (last && last.c === owner[i]) { last.to = i + 1; last.length += Math.hypot(pts[i][0] - pts[i-1][0], pts[i][1] - pts[i-1][1]); }
+      else runs.push({ c:owner[i], from:i, to:i + 1, length:0 });
+    }
+    const kept = [];
+    for (const r of runs) {
+      const last = kept[kept.length - 1];
+      if (last && (r.c === last.c || r.length < box.em * 0.12)) last.to = r.to;
+      else kept.push(r);
+    }
+    for (const r of kept) r.c.strokes.push(pts.slice(Math.max(0, r.from - 1), r.to));
+  }
+  return chars;
+}
+
+// 가이드 글꼴마다 글자 크기가 달라서, 직접 쓴 글자를 조합 글자와 같은 크기로 맞춘다.
+const middle = list => list.sort((a, b) => a - b)[Math.floor(list.length / 2)];
+function resize(glyphs) {
+  const within = v => Math.min(1.8, Math.max(0.8, v || 1));
+  for (const [lang, list] of Object.entries(glyphs)) {
+    if (lang === 'en') {
+      // 영어는 기준선에 두고 대문자 높이를 700 으로
+      const tall = list.filter(g => /[A-Zbdfhkl]/.test(g.ch)).map(g => (830 - Math.min(...g.strokes.flat().map(p => p[1])) * 960));
+      const k = within(tall.length && 700 / middle(tall)), base = 830 / 960, left = -50 / 900;
+      for (const g of list) {
+        g.strokes = g.strokes.map(s => s.map(([x, y, p]) => [left + (x - left) * k, base + (y - base) * k, p]));
+        g.width = Math.round(g.width * k);
+      }
+    } else {
+      const size = list.filter(g => /[^。、？！?!.,]/.test(g.ch)).map(g => {
+        const all = g.strokes.flat(), xs = all.map(p => p[0]), ys = all.map(p => p[1]);
+        return Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+      });
+      const k = within(size.length && 0.82 / middle(size));
+      for (const g of list) g.strokes = g.strokes.map(s => s.map(([x, y, p]) => [0.5 + (x - 0.5) * k, 0.5 + (y - 0.5) * k, p]));
+    }
+  }
+}
+
+// 따라 쓴 자리를 글꼴 좌표(core.js 의 0~1 칸)로 옮긴다. 가이드 글자와 같은 크기·위치가 된다.
+function toGlyph(record, c) {
+  const em = record.layout.em, fixed = record.lang !== 'en';
+  const advance = fixed ? 1000 : Math.round((c.x1 - c.x0) / em * 1000);
+  const origin = fixed ? (c.x0 + c.x1) / 2 - em / 2 : c.x0;
+  const strokes = c.strokes.map(s => s.map(([x, y, p]) => [((x - origin) / em * 1000 - 50) / 900, (830 - (c.line.base - y) / em * 1000) / 960, p]));
+  return { ch:c.ch, strokes, width:advance };
+}
+
+// ---------- 폰트 한 파일 ----------
+function source() {
+  return { app:'chicken-test', version:2, pointFormat:['x', 'y', 'pressure', 'ms', 'tiltX', 'tiltY'],
+    device:{ agent:navigator.userAgent, width:screen.width, height:screen.height, ratio:window.devicePixelRatio },
+    records:ALL.map(q => store.records[q.id]).filter(r => r?.done) };
+}
+
+async function finish() {
+  opening++; job = null; current = null;
+  const data = source(), written = new Map(), korean = [], byLang = { ko:[], en:[], ja:[] };
+  show('done');
+  $('summary').textContent = '폰트를 만드는 중이에요'; $('result').replaceChildren(); $('after').hidden = true; $('sent').textContent = '';
+  // 다시 열었을 때는 글꼴이 아직 없을 수 있다. 글자를 나누기 전에 불러온다.
+  for (const r of data.records) await sheet(r.font).then(() => document.fonts.load(`60px "${r.font}"`, r.sentence)).catch(() => {});
+  for (const record of data.records) for (const c of split(record)) {
+    if (!c.strokes.length) continue;
+    const glyph = toGlyph(record, c);
+    byLang[record.lang].push(glyph);
+  }
+  resize(byLang);
+  for (const [lang, list] of Object.entries(byLang)) for (const glyph of list) {
+    if (lang !== 'en' && written.get(glyph.ch)?.lang === 'en') continue;   // 숫자와 문장부호는 영어 것을 둔다
+    written.set(glyph.ch, { ...glyph, lang });   // 같은 글자는 나중에 쓴 것
+    if (lang === 'ko' && T.decompose(glyph.ch)) korean.push(glyph);
+  }
+  // 획 원본은 글꼴 파일 안의 표 'chkn' 에 담는다. 글꼴 프로그램은 무시한다.
+  const built = T.buildTTF(korean, 'Chicken Hand', [...written.values()], { chkn:[...new TextEncoder().encode(JSON.stringify(data))] });
+  fontBytes = built.bytes;
+  $('summary').textContent = `${data.records.length}문장 · 직접 쓴 글자 ${written.size}자 · 한글 ${built.syllables.toLocaleString()}자 · 낱자 ${built.letters}/${T.LETTERS.length}`
+    + (built.missing.length ? ` · 아직 없는 낱자: ${built.missing.join(' ')}` : '');
+  $('result').replaceChildren();
+  const mine = ++serial, name = 'Mine' + mine;
+  const next = new FontFace(name, built.bytes.slice().buffer);
+  await next.load();
+  if (mine !== serial) return;
+  if (face) document.fonts.delete(face);
+  document.fonts.add(face = next);
+  $('result').style.fontFamily = `"${name}", sans-serif`;
+  $('result').replaceChildren(...['오늘은 치킨 먹는 날, 좋은 하루 보내세요', 'Chicken day is a good day.', 'ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ ㄲㄸㅃㅆㅉ ㄺㄻㅄ', 'ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ', 'ㅋㅋㅋ ㅠㅠ', 'いい天気ですね。日本語', '0123456789'].map(text => {
+    const p = document.createElement('p'); p.textContent = text; return p;
+  }));
 }
 
 function point(e) {
@@ -282,35 +457,61 @@ $('undo').onclick = () => { if (!job) return; current = null; job.record.strokes
 $('clear').onclick = () => {
   if (!job) return;
   current = null; job.record.strokes = []; job.record.done = false; job.start = 0;
-  job.record.layout = layout(job.record.lang, job.font, job.record.sentence);
+  job.record.layout = layout(job.record.lang, job.record.font, job.record.sentence);
   keep(); draw();
 };
 $('next').onclick = () => {
   if (!job) return;
-  if (!job.record.strokes.length) return void ($('msg').textContent = '먼저 칸에 써 주세요.');
-  job.record.done = true; keep();
+  const { record, at } = job;
+  if (!record.strokes.length) return void ($('msg').textContent = '먼저 칸에 써 주세요.');
+  // 빠진 글자와 획수가 다른 한글은 한 번 알려주고, 다시 누르면 그대로 넘어간다.
+  const chars = split(record);
+  const empty = chars.filter(c => !c.strokes.length).map(c => c.ch);
+  const joined = record.lang === 'ko' ? chars.filter(c => c.strokes.length && T.decompose(c.ch))
+    .map(c => ({ ch:c.ch, seg:T.segment(c.ch, toGlyph(record, c).strokes) })).filter(c => !c.seg.ok) : [];
+  const problem = empty.length ? `빈 글자가 있어요: ${empty.join(' ')}`
+    : joined.length ? joined.slice(0, 3).map(c => `'${c.ch}' ${c.seg.expected}획 (지금 ${c.seg.got}획)`).join(', ') + ' · 한 획씩 떼어 쓰면 폰트가 더 잘 나와요' : '';
+  if (problem && warned !== problem) { warned = problem; return void ($('msg').textContent = problem + '. 그대로 넘어가려면 한 번 더 누르세요.'); }
+  record.done = true; keep();
   Streak.mark();
-  const { cat, font } = job, { lang, mode } = store;
-  const next = LANGS[lang].sentences.findIndex((_, i) => !store.records[keyOf(lang, font, mode, i)]?.done);
-  if (next >= 0) return void open(cat, font, next);
-  setup();
-  $('note').textContent = `${font} 세 문장을 다 썼어요. 다른 글꼴을 고르거나 결과 파일을 저장하세요.`;
+  const next = nextMissing();
+  if (next < 0) return void finish();
+  open(next);
 };
 $('back').onclick = () => { $('note').textContent = ''; setup(); };
+$('start').onclick = () => { const i = nextMissing(); if (i < 0) finish(); else open(i); };
+$('make').onclick = () => finish();
+$('home').onclick = () => setup();
 
-function file() {
-  const data = { app:'chicken-test', version:1, pointFormat:['x', 'y', 'pressure', 'ms', 'tiltX', 'tiltY'],
-    device:{ agent:navigator.userAgent, width:screen.width, height:screen.height, ratio:window.devicePixelRatio },
-    records:Object.values(store.records).filter(r => r.done) };
-  return new File([JSON.stringify(data)], 'chicken-test.json', { type:'application/json' });
-}
+// 여러 사람이 보내도 이름이 겹치지 않게 한 번 정해 둔다.
+const fileName = () => {
+  if (!store.id) { store.id = Math.random().toString(36).slice(2, 6); persist(); }
+  return `chicken-${store.id}.ttf`;
+};
+const file = () => new File([fontBytes], fileName(), { type:'font/ttf' });
+const address = ['byj3939', 'gmail.com'].join('@');   // 수집 프로그램이 덜 긁어 가게 나눠 둔다
+$('send').textContent = address + ' 으로 보내기';
 $('save').onclick = () => {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(file()); a.download = 'chicken-test.json'; a.click();
+  a.href = URL.createObjectURL(file()); a.download = fileName(); a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  $('after').hidden = false;
 };
-$('share').onclick = () => navigator.share({ files:[file()] }).catch(() => {});
-try { $('share').hidden = !navigator.canShare?.({ files:[new File(['{}'], 'a.json', { type:'application/json' })] }); } catch (e) {}
+// 웹에서는 받는 사람까지 미리 채워 첨부할 수 없다. 첨부가 되면 공유 창을 열고 주소를 복사해 주고,
+// 안 되면 주소가 채워진 메일 창을 열어 방금 저장한 파일을 직접 붙이게 한다.
+$('send').onclick = () => {
+  navigator.clipboard?.writeText(address).catch(() => {});
+  // 안드로이드 크롬은 .ttf 를 공유할 수 없어, 같은 내용을 .txt 이름으로 보낸다.
+  const choices = [file(), new File([fontBytes], fileName() + '.txt', { type:'text/plain' })];
+  const ready = choices.find(f => { try { return navigator.canShare?.({ files:[f] }); } catch (e) { return false; } });
+  const mail = () => {
+    $('sent').textContent = `메일 창에서 방금 저장한 ${fileName()} 파일을 첨부해 보내 주세요.`;
+    location.href = `mailto:${address}?subject=${encodeURIComponent('chicken ' + fileName())}&body=${encodeURIComponent(fileName() + ' 파일을 첨부해 주세요.')}`;
+  };
+  if (!ready) return mail();
+  $('sent').textContent = `메일 앱을 고른 뒤 받는 사람 칸에 붙여넣기 하세요. 주소(${address})를 복사해 뒀어요.`;
+  navigator.share({ files:[ready], title:'chicken ' + fileName(), text:'받는 사람: ' + address }).catch(e => { if (e.name !== 'AbortError') mail(); });
+};
 
 let armed = 0;
 $('wipe').onclick = () => {
@@ -324,7 +525,7 @@ $('wipe').onclick = () => {
 };
 window.addEventListener('resize', () => {
   if (!job) return;
-  if (!job.record.strokes.length) job.record.layout = layout(job.record.lang, job.font, job.record.sentence);
+  if (!job.record.strokes.length) job.record.layout = layout(job.record.lang, job.record.font, job.record.sentence);
   draw();
 });
 setup();

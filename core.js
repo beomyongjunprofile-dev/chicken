@@ -72,17 +72,46 @@ const DEFAULT_BOX = {
   jong: { V1:[.24,.62,.80,.93], H1:[.22,.67,.78,.94], M1:[.22,.65,.80,.94] },
 };
 
-// 쓴 샘플들을 자모 사전으로 만든다.
-function buildLibrary(samples) {
-  const lib = { units:{}, boxes:{} };
-  for (const s of samples) {
-    const seg = segment(s.ch, s.strokes);
-    if (!seg.ok) continue;
-    for (const u of seg.units) {
-      (lib.units[u.role + u.jamo] ||= []).push(u);
-      (lib.boxes[u.role + u.ctx] ||= []).push(u.box);
+// 획수가 달라도(이어 쓰거나 끊어 쓴 경우) 자리로 나눈다: 점마다 가장 가까운 초·중·종성 자리에 맡긴다.
+function splitByPlace(ch, strokes) {
+  const parts = decompose(ch);
+  const boxes = parts.map(p => DEFAULT_BOX[p.role][p.ctx]);
+  const frame = bbox([boxes.flatMap(b => [[b[0], b[1]], [b[2], b[3]]])]);
+  const own = bbox(strokes);
+  const map = (v, i) => frame[i] + (v - own[i]) / Math.max(0.05, own[i + 2] - own[i]) * (frame[i + 2] - frame[i]);
+  const far = (x, y, b) => Math.hypot(Math.max(b[0] - x, x - b[2], 0), Math.max(b[1] - y, y - b[3], 0))
+    + 0.1 * Math.hypot(x - (b[0] + b[2]) / 2, y - (b[1] + b[3]) / 2);
+  const got = parts.map(() => []);
+  for (const s of strokes) {
+    let from = 0, last = -1;
+    const owner = s.map(([x, y]) => {
+      const d = boxes.map(b => far(map(x, 0), map(y, 1), b));
+      return d.indexOf(Math.min(...d));
+    });
+    for (let i = 1; i <= s.length; i++) {
+      if (i < s.length && owner[i] === owner[from]) continue;
+      if (i - from > 1 || s.length === 1) got[owner[from]].push(s.slice(from, i));
+      from = i;
     }
   }
+  return parts.map((p, i) => got[i].length ? { ...p, strokes:got[i], box:bbox(got[i]) } : null).filter(Boolean);
+}
+
+// 쓴 샘플들을 자모 사전으로 만든다. 획수가 맞는 글자를 먼저 쓰고,
+// 그래도 없는 자모는 획수가 안 맞는 글자에서 자리로 잘라 채운다.
+function buildLibrary(samples) {
+  const lib = { units:{}, boxes:{} };
+  const add = u => {
+    (lib.units[u.role + u.jamo] ||= []).push(u);
+    (lib.boxes[u.role + u.ctx] ||= []).push(u.box);
+  };
+  const rest = [];
+  for (const s of samples) {
+    const seg = segment(s.ch, s.strokes);
+    if (seg.ok) seg.units.forEach(add); else rest.push(s);
+  }
+  const had = new Set(Object.keys(lib.units));
+  for (const s of rest) for (const u of splitByPlace(s.ch, s.strokes)) if (!had.has(u.role + u.jamo)) add(u);
   return lib;
 }
 
@@ -136,6 +165,29 @@ function composeRole(lib, role, jamo, ctx) {
     return out;
   }
   return null;
+}
+
+// 낱자(ㄱ, ㅏ, ㄳ ...)를 칸 가운데에 만든다.
+const LETTERS = Array.from({ length:0x3163 - 0x3131 + 1 }, (_, i) => String.fromCodePoint(0x3131 + i));
+function composeLetter(lib, ch) {
+  if (JUNG.includes(ch)) {
+    const hit = pickSample(lib, 'jung', ch, 'V0');
+    if (!hit) return null;
+    const box = { V:[.36, .10, .64, .90], H:[.12, .34, .88, .66], M:[.12, .12, .88, .88] }[vowelType(ch)];
+    return fit(hit.unit.strokes, hit.unit.box, box);
+  }
+  const box = [.22, .20, .78, .80];
+  const hit = pickSample(lib, 'cho', ch, 'V0');
+  if (hit) return fit(hit.unit.strokes, hit.unit.box, box);
+  if (!PAIR[ch]) return null;
+  const halves = [[box[0] - .06, box[1], .49, box[3]], [.51, box[1], box[2] + .06, box[3]]];
+  const out = [];
+  for (let i = 0; i < 2; i++) {
+    const h = pickSample(lib, 'cho', PAIR[ch][i], 'V0');
+    if (!h) return null;
+    out.push(...fit(h.unit.strokes, h.unit.box, halves[i]));
+  }
+  return out;
 }
 
 function compose(lib, ch) {
@@ -272,8 +324,9 @@ function latinGlyph(strokes) {
   return { glyph:simpleGlyph(outlines(moved)), width:Math.round((x1 - x0) * 1200) + 120 };
 }
 
-// samples: 조합에 쓰는 한글, extras: 쓴 모양 그대로 넣는 글자 [{ch, strokes, latin}]
-function buildTTF(samples, family = 'Chicken Hand', extras = []) {
+// samples: 조합에 쓰는 한글, extras: 쓴 모양 그대로 넣는 글자 [{ch, strokes, latin, width}]
+// 직접 쓴 글자는 조합보다 먼저다. data: 글꼴에 함께 담아 둘 표 (이름 4글자 → 바이트)
+function buildTTF(samples, family = 'Chicken Hand', extras = [], data = {}) {
   const lib = buildLibrary(samples);
   const notdef = simpleGlyph([
     [[100,0],[100,700],[900,700],[900,0]], [[150,50],[850,50],[850,650],[150,650]]]);
@@ -283,11 +336,13 @@ function buildTTF(samples, family = 'Chicken Hand', extras = []) {
   const cache = new Map();
   let count = 0;
   for (const e of [...extras].sort((a, b) => a.ch.codePointAt(0) - b.ch.codePointAt(0))) {
-    const made = e.latin ? latinGlyph(e.strokes) : { glyph:simpleGlyph(outlines(e.strokes)), width:1000 };
+    const made = e.latin ? latinGlyph(e.strokes) : { glyph:simpleGlyph(outlines(e.strokes)), width:e.width ?? 1000 };
     map.push([e.ch.codePointAt(0), glyphs.push(made.glyph) - 1]);
     adv.push(made.width);
   }
+  const written = new Set(map.map(m => m[0]));
   for (let cp = 0xAC00; cp <= 0xD7A3; cp++) {
+    if (written.has(cp)) { count++; continue; }
     const ids = [];
     for (const p of decompose(String.fromCodePoint(cp))) {
       const key = p.role + p.jamo + p.ctx;
@@ -306,6 +361,15 @@ function buildTTF(samples, family = 'Chicken Hand', extras = []) {
     count++;
   }
 
+  const missing = [];
+  for (const ch of LETTERS) {
+    if (written.has(ch.codePointAt(0))) continue;
+    const s = composeLetter(lib, ch);
+    if (!s) { missing.push(ch); continue; }
+    map.push([ch.codePointAt(0), glyphs.push(simpleGlyph(outlines(s))) - 1]);
+    adv.push(1000);
+  }
+  map.sort((a, b) => a[0] - b[0]);
   const glyf = new Bytes(), loca = new Bytes(), hmtx = new Bytes();
   for (const g of glyphs) { loca.u32(glyf.length); glyf.push(g.data).pad(4); }
   loca.u32(glyf.length);
@@ -331,13 +395,13 @@ function buildTTF(samples, family = 'Chicken Hand', extras = []) {
   const os2 = new Bytes().u16(4).u16(1000).u16(400).u16(5).u16(0)
     .u16(650).u16(600).u16(0).u16(75).u16(650).u16(600).u16(0).u16(350).u16(50).u16(300).u16(0);
   for (let i = 0; i < 10; i++) os2.u8(0);
-  os2.u32(1).u32(1 << 24).u32(0).u32(0).str('CHKN').u16(0x40).u16(0x20).u16(Math.min(0xFFFF, map[map.length-1][0]))
-    .u16(asc).u16(desc).u16(0).u16(asc).u16(-desc).u32(1 << 19).u32(0).u16(500).u16(700).u16(0).u16(32).u16(3);
+  os2.u32(1).u32((1 << 24) | (1 << 17) | (1 << 27)).u32(0).u32(0).str('CHKN').u16(0x40).u16(0x20).u16(Math.min(0xFFFF, map[map.length-1][0]))
+    .u16(asc).u16(desc).u16(0).u16(asc).u16(-desc).u32((1 << 19) | (1 << 17)).u32(0).u16(500).u16(700).u16(0).u16(32).u16(3);
 
   const post = new Bytes().u32(0x00030000).u32(0).u16(-100).u16(50).u32(0).u32(0).u32(0).u32(0).u32(0);
 
   const tables = { 'OS/2':os2.a, cmap:cmapTable(map), glyf:glyf.a, head:head.a, hhea:hhea.a, hmtx:hmtx.a,
-    loca:loca.a, maxp:maxp.a, name:nameTable(family), post:post.a };
+    loca:loca.a, maxp:maxp.a, name:nameTable(family), post:post.a, ...data };
   const tags = Object.keys(tables).sort();
   const pow = 2 ** Math.floor(Math.log2(tags.length));
   const dir = new Bytes().u32(0x00010000).u16(tags.length).u16(pow * 16).u16(Math.log2(pow)).u16((tags.length - pow) * 16);
@@ -353,11 +417,11 @@ function buildTTF(samples, family = 'Chicken Hand', extras = []) {
   for (const t of tags) { out.set(tables[t], at); at += Math.ceil(tables[t].length / 4) * 4; }
   const adj = (0xB1B0AFBA - checksum(out)) >>> 0;
   new DataView(out.buffer).setUint32(headAt + 8, adj);
-  return { bytes:out, syllables:count };
+  return { bytes:out, syllables:count, letters:LETTERS.length - missing.length, missing };
 }
 
 // 모든 자모가 한 번 이상 들어가도록 고른 진단 글자.
 const PROMPTS = [...'한글꽃밭에서쓰는마음달빛아래작은집웃소리햇살좋날키큰나무옆풀잎처럼예쁜얘기왜뭐귀뭔궤갖부엌히읗여우야유효과워의외찌개빵땅걔쥐깊숲흙닭타밖있박또'];
 
-root.Chicken = { CHO, JUNG, JONG, PROMPTS:[...new Set(PROMPTS)], decompose, segment, strokeOptions, buildLibrary, compose, buildTTF };
+root.Chicken = { CHO, JUNG, JONG, LETTERS, PROMPTS:[...new Set(PROMPTS)], decompose, segment, strokeOptions, buildLibrary, compose, buildTTF };
 })(typeof window !== 'undefined' ? window : globalThis);
