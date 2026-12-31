@@ -26,6 +26,10 @@
   #prompt { font-size:24px; max-width:96vw; }
   #pad { background:var(--card); max-width:100%; }
   #msg { color:var(--warn); min-height:1.5em; font-size:15px; }
+  .consent { width:min(560px, 100%); text-align:left; font-size:15px; line-height:1.6; border:1px solid var(--sub); border-radius:12px; padding:12px 16px; }
+  .consent ul { margin:6px 0 10px; padding-left:18px; }
+  .consent label { display:flex; gap:10px; align-items:center; min-height:44px; cursor:pointer; }
+  .consent input { width:22px; height:22px; flex:none; }
 </style>
 </head>
 <body>
@@ -41,6 +45,7 @@
     <button id="start" class="primary">쓰기 시작</button>
     <button id="make">지금까지 쓴 걸로 폰트 만들기</button>
   </div>
+  <p class="sub">쓴 글씨는 이 기기에만 저장돼요. 보낼지는 다 쓴 뒤에 정하면 돼요.</p>
   <div class="list" id="list"></div>
   <button id="wipe" class="sub">모두 지우기</button>
 </main>
@@ -52,7 +57,19 @@
     <button id="save" class="primary">폰트 저장 (파일 1개)</button>
   </div>
   <div id="after" class="row" hidden>
-    <button id="send" class="primary"></button>
+    <div class="consent">
+      <b>보내기 전에 확인해 주세요 (선택)</b>
+      <ul>
+        <li>받는 것: 폰트 파일 (쓴 획의 좌표·시간·압력·펜 기울기, 화면 정보), 보내신 메일 주소</li>
+        <li>쓰는 곳: 글씨를 평가하는 기준을 만들고 확인하는 데만 써요</li>
+        <li>보관: 받은 메일에 두고, 1년 안에 지워요. 공개하거나 다른 사람에게 주지 않아요</li>
+        <li>지우고 싶으면 아래 주소로 메일 주시면 지워요</li>
+        <li>보내지 않아도 폰트는 그대로 가질 수 있어요</li>
+        <li>14세 미만은 보내지 말아 주세요</li>
+      </ul>
+      <label><input type="checkbox" id="agree"> 위 내용에 동의하고 보낼게요</label>
+    </div>
+    <button id="send" class="primary" disabled></button>
   </div>
   <p id="sent" class="sub" role="status"></p>
   <p class="sub">폰트 파일에는 쓴 획의 좌표와 시간, 기기 화면 정보가 함께 담겨요.</p>
@@ -402,6 +419,7 @@ async function finish() {
   opening++; job = null; current = null;
   const data = source(), written = new Map(), korean = [], byLang = { ko:[], en:[], ja:[] };
   show('done');
+  $('agree').checked = false; $('send').disabled = true;
   $('summary').textContent = '폰트를 만드는 중이에요'; $('result').replaceChildren(); $('after').hidden = true; $('sent').textContent = '';
   // 다시 열었을 때는 글꼴이 아직 없을 수 있다. 글자를 나누기 전에 불러온다.
   for (const r of data.records) await sheet(r.font).then(() => document.fonts.load(`60px "${r.font}"`, r.sentence)).catch(() => {});
@@ -510,18 +528,22 @@ $('save').onclick = () => {
 };
 // 웹에서는 받는 사람까지 미리 채워 첨부할 수 없다. 첨부가 되면 공유 창을 열고 주소를 복사해 주고,
 // 안 되면 주소가 채워진 메일 창을 열어 방금 저장한 파일을 직접 붙이게 한다.
+const CONSENT = '동의 v1';   // 문구를 바꾸면 번호를 올린다. 보낸 메일에 동의한 판이 남는다
+$('agree').onchange = () => { $('send').disabled = !$('agree').checked; };
 $('send').onclick = () => {
+  if (!$('agree').checked) return;
+  const agreed = `${CONSENT} (${new Date().toISOString().slice(0, 10)})`;
   navigator.clipboard?.writeText(address).catch(() => {});
   // 안드로이드 크롬은 .ttf 를 공유할 수 없어, 같은 내용을 .txt 이름으로 보낸다.
   const choices = [file(), new File([fontBytes], fileName() + '.txt', { type:'text/plain' })];
   const ready = choices.find(f => { try { return navigator.canShare?.({ files:[f] }); } catch (e) { return false; } });
   const mail = () => {
     $('sent').textContent = `메일 창에서 방금 저장한 ${fileName()} 파일을 첨부해 보내 주세요.`;
-    location.href = `mailto:${address}?subject=${encodeURIComponent('chicken ' + fileName())}&body=${encodeURIComponent(fileName() + ' 파일을 첨부해 주세요.')}`;
+    location.href = `mailto:${address}?subject=${encodeURIComponent('chicken ' + fileName())}&body=${encodeURIComponent(fileName() + ' 파일을 첨부해 주세요.\n' + agreed)}`;
   };
   if (!ready) return mail();
   $('sent').textContent = `메일 앱을 고른 뒤 받는 사람 칸에 붙여넣기 하세요. 주소(${address})를 복사해 뒀어요.`;
-  navigator.share({ files:[ready], title:'chicken ' + fileName(), text:'받는 사람: ' + address }).catch(e => { if (e.name !== 'AbortError') mail(); });
+  navigator.share({ files:[ready], title:'chicken ' + fileName(), text:'받는 사람: ' + address + '\n' + agreed }).catch(e => { if (e.name !== 'AbortError') mail(); });
 };
 
 let armed = 0;
