@@ -173,16 +173,26 @@ function layout(lang, font, sentence) {
   const factor = lang === 'en' ? 1.7 : 1.45;
   const probe = document.createElement('canvas').getContext('2d');
   let best = null;
+  // 폰처럼 좁은 화면에서는 긴 낱말이 한 줄보다 넓다. 글자를 더 줄이기 전에 낱말을 나눈다.
+  const room = W - (lang === 'en' ? 64 : 32);   // 필기체의 장식 획은 글자 폭 밖으로 나간다
+  const wide = text => probe.measureText(text.trimEnd()).width > room;
+  const chop = word => {
+    for (let n = 1; ; n++) {
+      const len = Math.ceil(word.length / n);
+      const parts = Array.from({ length:n }, (_, i) => word.slice(i * len, (i + 1) * len)).filter(Boolean);
+      if (len <= 1 || !parts.some(wide)) return parts;
+    }
+  };
   for (let size = 220; size >= 30; size -= 2) {
     probe.font = `${size}px "${font}"`;
     const whole = probe.measureText(sentence);
     const lineHeight = Math.max(size * factor, (whole.actualBoundingBoxAscent + whole.actualBoundingBoxDescent) * 1.12);
     const lines = [''];
     let fits = true;
-    for (const u of units) {
+    for (const u of size > 48 ? units : units.flatMap(chop)) {
       const next = lines[lines.length - 1] + u;
-      if (probe.measureText(next.trimEnd()).width <= W - 32) lines[lines.length - 1] = next;
-      else if (probe.measureText(u.trimEnd()).width <= W - 32) lines.push(u);
+      if (!wide(next)) lines[lines.length - 1] = next;
+      else if (!wide(u)) lines.push(u);
       else fits = false;
     }
     best = { size, lines, lineHeight, probe, whole };
@@ -271,7 +281,8 @@ async function open(at) {
   if (mine !== opening) return;
   let record = store.records[q.id];
   // 이미 쓴 문장은 그때의 글꼴과 배치 그대로 연다.
-  if (!record || !record.strokes.length)
+  const whole = r => r.layout?.lines.map(l => l.text).join('').replaceAll(' ', '') === r.sentence.replaceAll(' ', '');
+  if (!record || !record.strokes.length || !whole(record))
     record = { lang, category:store.cat, font, guide:store.mode, index:q.index, sentence, penWidth:PEN, layout:null, strokes:[], done:false };
   else await sheet(record.font).then(() => document.fonts.load(`60px "${record.font}"`, sentence)).catch(() => {});
   if (mine !== opening) return;
